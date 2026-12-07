@@ -4,7 +4,11 @@ use serde::{Deserialize, Serialize};
 /// cannot ignore.
 pub const FORMAT: u32 = 1;
 
-/// Setup stages. The service probes the machine before it waits for the network.
+/// Setup stages. Setup reports them in this order: `Queued`, `Probing`,
+/// `WaitingForNetwork`, `Downloading`, `Verifying`, `Initializing`,
+/// `InstallingBundle`, then `Ready` or `Failed`. The variants keep their
+/// frozen order, because postcard sends a stage by its index in the
+/// `SetupProgress` event of contract 4. JSON sends its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
