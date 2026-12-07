@@ -232,3 +232,16 @@ fn a_malformed_record_ends_the_link() {
     std::thread::sleep(Duration::from_millis(20));
     assert!(matches!(link.receive(), Err(AgentError::Closed)));
 }
+
+#[test]
+fn records_sent_just_before_a_close_are_not_lost() {
+    let (ours, mut theirs) = UnixStream::pair().expect("socket pair");
+    let mut link = AgentLink::from_stream(ours).expect("non-blocking stream");
+    let closed = Record::TaskClosed { task: 41 };
+    theirs
+        .write_all(&agent_wire::encode(&closed).expect("encode"))
+        .expect("write");
+    drop(theirs);
+    assert_eq!(link.receive().expect("the last record"), vec![closed]);
+    assert!(matches!(link.receive(), Err(AgentError::Closed)));
+}

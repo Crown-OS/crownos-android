@@ -74,11 +74,18 @@ impl AgentLink {
     }
 
     /// Reads what the socket holds and returns every whole record in it.
+    /// When the agent closed the connection, the records it sent before
+    /// come first, and the next call reports [`AgentError::Closed`].
     pub fn receive(&mut self) -> Result<Vec<Record>, AgentError> {
         let mut chunk = [0; READ_CHUNK];
         loop {
             match self.stream.read(&mut chunk) {
-                Ok(0) => return Err(AgentError::Closed),
+                Ok(0) => {
+                    return match self.decode() {
+                        Ok(records) if !records.is_empty() => Ok(records),
+                        _ => Err(AgentError::Closed),
+                    };
+                }
                 Ok(read) => self.inbox.extend_from_slice(&chunk[..read]),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
