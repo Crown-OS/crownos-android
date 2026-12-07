@@ -24,6 +24,10 @@ const BUS: (&str, &str, &str) = (
     "org.freedesktop.DBus",
 );
 const WAYDROID: &str = "waydroid";
+const ACTIVE_APPS: &str = "waydroid.active_apps";
+/// Contract 11: any value other than `Waydroid` or `none` selects the
+/// multi-window mode of the HWC.
+const APP_WINDOWS: &str = "crownos";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether the container manager is on the system bus.
@@ -83,7 +87,11 @@ pub fn launch_app(package: &str) -> Result<(), HostError> {
     command::run(WAYDROID, &["app", "launch", package], COMMAND_TIMEOUT)
 }
 
-/// Starts an Android intent through the running session.
+/// Starts an Android intent through the running session. `waydroid app
+/// intent` sets `waydroid.active_apps` to the full Android screen, so it is
+/// set back to the value the agent sets at boot, which keeps each app in a
+/// window of its own.
 pub fn launch_intent(action: &str, uri: &str) -> Result<(), HostError> {
-    command::run(WAYDROID, &["app", "intent", action, uri], COMMAND_TIMEOUT)
+    command::run(WAYDROID, &["app", "intent", action, uri], COMMAND_TIMEOUT)?;
+    set_prop(ACTIVE_APPS, APP_WINDOWS)
 }
