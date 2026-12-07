@@ -45,7 +45,9 @@ impl Daemon {
             }
             Effect::StartSession { venus } => match self.prepare_session(now) {
                 Ok(()) => self.host.submit(Job::StartSession { venus }),
-                Err(reason) => self.lifecycle.session_failed(BootFailure::Host(reason)),
+                Err(reason) => self
+                    .lifecycle
+                    .session_failed(BootFailure::Host(reason), now),
             },
             Effect::StopSession { venus } => self.host.submit(Job::StopSession { venus }),
             Effect::AbandonSession => self.session = None,

@@ -98,6 +98,13 @@ fn stops(effects: &[Effect]) -> bool {
         .any(|effect| matches!(effect, Effect::StopSession { .. }))
 }
 
+/// The agent closes its connection after `Shutdown`, which lets the stop
+/// go on.
+fn agent_closes(lifecycle: &mut Lifecycle, now: Instant) -> Vec<Effect> {
+    lifecycle.agent_lost(now);
+    lifecycle.take_effects()
+}
+
 fn starts(effects: &[Effect]) -> bool {
     effects
         .iter()
@@ -216,9 +223,10 @@ fn android_stops_after_the_idle_timeout_with_no_window() {
     );
     let effects = lifecycle.take_effects();
     assert!(sends(&effects, &Record::Shutdown));
-    assert!(stops(&effects));
+    assert!(!stops(&effects), "Android gets time to shut down");
     assert!(effects.contains(&Effect::ReleaseSleepInhibitor));
     assert_eq!(lifecycle.state(), RuntimeState::Stopping);
+    assert!(stops(&agent_closes(&mut lifecycle, now)));
 
     lifecycle.stopped(now);
     assert_eq!(lifecycle.state(), RuntimeState::Stopped);
@@ -234,7 +242,8 @@ fn an_unanswered_last_keep_alive_question_still_stops_android() {
     lifecycle.take_effects();
     let now = clock.advance(KEEP_ALIVE_REPLY);
     lifecycle.tick(now);
-    assert!(stops(&lifecycle.take_effects()));
+    assert!(sends(&lifecycle.take_effects(), &Record::Shutdown));
+    assert!(stops(&agent_closes(&mut lifecycle, now)));
 }
 
 #[test]
@@ -354,7 +363,10 @@ fn three_failed_boots_in_a_row_trigger_safe_mode() {
     let mut lifecycle = lifecycle(&clock);
     for attempt in 1..=FAILED_BOOTS_FOR_SAFE_MODE {
         lifecycle.submit(launch(), clock.now());
-        lifecycle.session_failed(BootFailure::Host("the session unit failed".into()));
+        lifecycle.session_failed(
+            BootFailure::Host("the session unit failed".into()),
+            clock.now(),
+        );
         let effects = lifecycle.take_effects();
         assert_eq!(lifecycle.persisted().failed_boots, attempt);
         let safe = effects.contains(&Effect::SetSafeMode(true));
@@ -372,7 +384,7 @@ fn a_ready_boot_resets_the_failure_count() {
     let clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_failed(BootFailure::Host("failed".into()));
+    lifecycle.session_failed(BootFailure::Host("failed".into()), clock.now());
     lifecycle.stopped(clock.now());
     lifecycle.take_effects();
     lifecycle.submit(launch(), clock.now());
@@ -428,7 +440,7 @@ fn another_users_session_makes_the_runtime_unsupported_until_tried_again() {
     let clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_failed(BootFailure::OtherUser { uid: 1001 });
+    lifecycle.session_failed(BootFailure::OtherUser { uid: 1001 }, clock.now());
     let effects = lifecycle.take_effects();
     assert!(effects.contains(&Effect::AbandonSession));
     assert!(!stops(&effects), "another user's container is left alone");
@@ -542,7 +554,7 @@ fn a_user_stop_fails_queued_launches() {
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
     lifecycle.take_effects();
-    lifecycle.stop(StopReason::User);
+    lifecycle.stop(StopReason::User, clock.now());
     let effects = lifecycle.take_effects();
     assert!(
         effects
@@ -562,7 +574,7 @@ fn the_first_boot_after_setup_warms_android_up_and_stops_it() {
     assert!(starts(&effects));
     let effects = boot(&mut lifecycle, &clock, BUNDLE);
     assert!(effects.contains(&Effect::Report(Milestone::WarmUpFinished)));
-    assert!(stops(&effects));
+    assert!(sends(&effects, &Record::Shutdown));
     assert!(lifecycle.persisted().warmed_up);
 }
 
@@ -582,7 +594,7 @@ fn the_warm_up_with_google_play_waits_for_the_services_id() {
     let effects = lifecycle.take_effects();
     assert!(effects.contains(&Effect::Report(Milestone::GsfId { id: "3f2a".into() })));
     assert!(effects.contains(&Effect::Report(Milestone::WarmUpFinished)));
-    assert!(stops(&effects));
+    assert!(sends(&effects, &Record::Shutdown));
     assert_eq!(lifecycle.persisted().gsf_id.as_deref(), Some("3f2a"));
 }
 
@@ -602,7 +614,8 @@ fn removing_android_stops_it() {
     let clock = FakeClock::new();
     let mut lifecycle = running(&clock);
     lifecycle.set_installation(Installation::NotInstalled, clock.now());
-    assert!(stops(&lifecycle.take_effects()));
+    assert!(sends(&lifecycle.take_effects(), &Record::Shutdown));
+    assert!(stops(&agent_closes(&mut lifecycle, clock.now())));
     lifecycle.stopped(clock.now());
     assert_eq!(lifecycle.state(), RuntimeState::NotInstalled);
 }
@@ -624,7 +637,7 @@ fn a_running_android_is_adopted_without_starting_a_session() {
 fn task_records_after_a_stop_do_not_reach_the_next_boot() {
     let clock = FakeClock::new();
     let mut lifecycle = running(&clock);
-    lifecycle.stop(StopReason::User);
+    lifecycle.stop(StopReason::User, clock.now());
     lifecycle.agent_record(
         Record::TaskOpened {
             task: 9,
@@ -639,18 +652,35 @@ fn task_records_after_a_stop_do_not_reach_the_next_boot() {
 fn a_stop_while_stopping_refuses_the_queued_launches() {
     let clock = FakeClock::new();
     let mut lifecycle = running(&clock);
-    lifecycle.stop(StopReason::User);
+    lifecycle.stop(StopReason::User, clock.now());
     assert_eq!(
         lifecycle.submit(launch(), clock.now()),
         LaunchOutcome::Starting
     );
     lifecycle.take_effects();
-    lifecycle.stop(StopReason::User);
+    lifecycle.stop(StopReason::User, clock.now());
     assert!(lifecycle.take_effects().iter().any(|effect| matches!(
         effect,
         Effect::FailSplash { package, .. } if package == PACKAGE
     )));
+    agent_closes(&mut lifecycle, clock.now());
     lifecycle.stopped(clock.now());
     assert!(!starts(&lifecycle.take_effects()));
     assert_eq!(lifecycle.state(), RuntimeState::Stopped);
+}
+
+#[test]
+fn an_agent_that_does_not_close_after_shutdown_is_stopped_anyway() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = running(&clock);
+    lifecycle.stop(StopReason::User, clock.now());
+    assert!(!stops(&lifecycle.take_effects()));
+    assert_eq!(
+        lifecycle.next_wakeup(),
+        Some(clock.now() + AGENT_SHUTDOWN_GRACE)
+    );
+    lifecycle.tick(clock.advance(AGENT_SHUTDOWN_GRACE));
+    let effects = lifecycle.take_effects();
+    assert!(effects.contains(&Effect::DropAgent));
+    assert!(stops(&effects));
 }

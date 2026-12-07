@@ -76,7 +76,7 @@ impl Daemon {
     /// Stops Android and answers once the stop sequence has finished, so the
     /// caller sees no Waydroid process left when the call returns.
     fn stop_then_reply(&mut self, server: &mut Server, reply: ReplyTo, reason: StopReason) {
-        self.lifecycle.stop(reason);
+        self.lifecycle.stop(reason, Instant::now());
         if self.lifecycle.state() == RuntimeState::Stopping {
             self.pending_stops.push(reply);
         } else {
@@ -139,7 +139,7 @@ impl android::Handler for Daemon {
     }
 
     fn stop(&mut self, reason: StopReason) -> Result<(), RemoteError> {
-        self.lifecycle.stop(reason);
+        self.lifecycle.stop(reason, Instant::now());
         Ok(())
     }
 

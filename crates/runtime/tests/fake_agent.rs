@@ -150,8 +150,14 @@ impl Daemon {
             let mut fds = [PollFd::new(&self.link, PollFlags::IN)];
             let timeout = Timespec::try_from(Duration::from_millis(100)).expect("timeout");
             rustix::event::poll(&mut fds, Some(&timeout)).expect("poll");
-            for record in self.link.receive().expect("receive") {
-                self.lifecycle.agent_record(record, Instant::now());
+            match self.link.receive() {
+                Ok(records) => {
+                    for record in records {
+                        self.lifecycle.agent_record(record, Instant::now());
+                    }
+                }
+                Err(AgentError::Closed) => self.lifecycle.agent_lost(Instant::now()),
+                Err(error) => panic!("receive: {error}"),
             }
             self.apply_effects();
         }
@@ -180,7 +186,9 @@ fn a_cold_launch_reaches_the_agent_after_the_handshake() {
     let (mut daemon, agent) = boot_through_the_agent(false);
     assert_eq!(daemon.lifecycle.state(), RuntimeState::Running);
     assert!(daemon.lifecycle.has_task(PACKAGE));
-    daemon.lifecycle.stop(android_protocol::StopReason::User);
+    daemon
+        .lifecycle
+        .stop(android_protocol::StopReason::User, Instant::now());
     daemon.apply_effects();
     let seen = agent.join().expect("agent thread");
     assert_eq!(
@@ -197,6 +205,25 @@ fn a_cold_launch_reaches_the_agent_after_the_handshake() {
         token: "xdg-token".into(),
     }));
     assert_eq!(seen.last(), Some(&Record::Shutdown));
+}
+
+#[test]
+fn the_session_stops_once_the_agent_closes_after_shutdown() {
+    let (mut daemon, agent) = boot_through_the_agent(false);
+    daemon
+        .lifecycle
+        .stop(android_protocol::StopReason::User, Instant::now());
+    daemon.apply_effects();
+    let stops_session = |effects: &[Effect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StopSession { .. }))
+    };
+    assert!(!stops_session(&daemon.effects));
+    agent.join().expect("agent thread");
+    let stopping = daemon.effects.len();
+    daemon.run_until(|lifecycle| lifecycle.next_wakeup().is_none());
+    assert!(stops_session(&daemon.effects[stopping..]));
 }
 
 #[test]

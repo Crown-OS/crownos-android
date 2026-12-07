@@ -188,7 +188,7 @@ impl Daemon {
     pub fn handle_notice(&mut self, server: &mut Server, notice: Notice, now: Instant) {
         match notice {
             Notice::SessionStarted(Ok(())) => self.lifecycle.session_started(),
-            Notice::SessionStarted(Err(failure)) => self.lifecycle.session_failed(failure),
+            Notice::SessionStarted(Err(failure)) => self.lifecycle.session_failed(failure, now),
             Notice::SessionStopped => {
                 self.session = None;
                 self.lifecycle.stopped(now);

@@ -29,6 +29,9 @@ use phase::{AfterStop, Boot, BootStage, Link, Phase, Run};
 pub const READY_TIMEOUT: Duration = Duration::from_secs(120);
 /// A running Android whose agent stays away this long is stopped.
 pub const AGENT_RECONNECT_GRACE: Duration = Duration::from_secs(30);
+/// How long Android gets to shut down after `Shutdown`, before its session
+/// stops. The agent's `am shutdown` itself waits up to 3 s.
+pub const AGENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
 /// Boots in a row without `Ready` that turn on safe mode.
 pub const FAILED_BOOTS_FOR_SAFE_MODE: u32 = 3;
 
@@ -76,7 +79,7 @@ impl Lifecycle {
             Phase::Booting(_) => RuntimeState::Starting,
             Phase::Running(run) if run.safe_mode => RuntimeState::SafeMode,
             Phase::Running(_) => RuntimeState::Running,
-            Phase::Stopping(_) => RuntimeState::Stopping,
+            Phase::ShuttingDown { .. } | Phase::Stopping(_) => RuntimeState::Stopping,
             Phase::Refused { .. } => RuntimeState::Unsupported,
             Phase::Stopped => match self.installation {
                 Installation::NotInstalled => RuntimeState::NotInstalled,
@@ -122,7 +125,7 @@ impl Lifecycle {
     pub fn is_active(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Booting(_) | Phase::Running(_) | Phase::Stopping(_)
+            Phase::Booting(_) | Phase::Running(_) | Phase::ShuttingDown { .. } | Phase::Stopping(_)
         )
     }
 
@@ -163,6 +166,7 @@ impl Lifecycle {
                     .flatten();
                 [lost, gsf, idle].into_iter().flatten().min()
             }
+            Phase::ShuttingDown { deadline, .. } => Some(*deadline),
             _ => None,
         }
     }
@@ -180,7 +184,7 @@ impl Lifecycle {
         if self.installed().is_none() {
             self.errands.clear();
             if matches!(self.phase, Phase::Booting(_) | Phase::Running(_)) {
-                self.begin_stop(AfterStop::Rest);
+                self.begin_stop(AfterStop::Rest, now);
             } else if matches!(self.phase, Phase::Refused { .. }) {
                 self.phase = Phase::Stopped;
             }
@@ -245,7 +249,7 @@ impl Lifecycle {
                 self.errands.push(errand);
                 LaunchOutcome::Opening
             }
-            Phase::Booting(_) | Phase::Stopping(_) => {
+            Phase::Booting(_) | Phase::ShuttingDown { .. } | Phase::Stopping(_) => {
                 self.errands.push(errand);
                 LaunchOutcome::Starting
             }
@@ -259,14 +263,14 @@ impl Lifecycle {
 
     /// Stops Android. Work queued while it was already stopping is
     /// refused, so it does not boot Android again.
-    pub fn stop(&mut self, reason: StopReason) {
+    pub fn stop(&mut self, reason: StopReason, now: Instant) {
         match &mut self.phase {
             Phase::Booting(_) | Phase::Running(_) => {
                 log::info!("stopping Android: {reason:?}");
                 self.fail_errands("Android was stopped");
-                self.begin_stop(AfterStop::Rest);
+                self.begin_stop(AfterStop::Rest, now);
             }
-            Phase::Stopping(after) => {
+            Phase::ShuttingDown { after, .. } | Phase::Stopping(after) => {
                 *after = AfterStop::Rest;
                 self.fail_errands("Android was stopped");
             }
@@ -283,7 +287,7 @@ impl Lifecycle {
         }
     }
 
-    pub fn session_failed(&mut self, failure: BootFailure) {
+    pub fn session_failed(&mut self, failure: BootFailure, now: Instant) {
         if !matches!(self.phase, Phase::Booting(_)) {
             return;
         }
@@ -295,7 +299,7 @@ impl Lifecycle {
                 self.phase = Phase::Refused { message };
                 self.effects.push(Effect::StatusChanged);
             }
-            BootFailure::Host(reason) => self.boot_failed(reason),
+            BootFailure::Host(reason) => self.boot_failed(reason, now),
         }
     }
 
@@ -353,6 +357,10 @@ impl Lifecycle {
                     since: run.link.lost_since().unwrap_or(now),
                 };
             }
+            Phase::ShuttingDown { after, .. } => {
+                let after = *after;
+                self.finish_stop(after);
+            }
             _ => {}
         }
     }
@@ -374,7 +382,7 @@ impl Lifecycle {
     pub fn tick(&mut self, now: Instant) {
         match &mut self.phase {
             Phase::Booting(boot) if now >= boot.deadline => {
-                self.trigger_safe_mode("Android did not finish starting within two minutes.");
+                self.trigger_safe_mode("Android did not finish starting within two minutes.", now);
             }
             Phase::Running(run) => {
                 if let Some(since) = run.link.lost_since() {
@@ -383,12 +391,17 @@ impl Lifecycle {
                             reason: "Android stopped responding.".into(),
                         });
                         self.fail_errands("Android stopped responding.");
-                        self.begin_stop(AfterStop::Rest);
+                        self.begin_stop(AfterStop::Rest, now);
                     }
                     return;
                 }
                 self.poll_gsf_wait(now);
                 self.poll_idle(now);
+            }
+            Phase::ShuttingDown { after, deadline } if now >= *deadline => {
+                log::info!("Android did not shut down in time, stopping its session");
+                let after = *after;
+                self.finish_stop(after);
             }
             _ => {}
         }
@@ -400,7 +413,7 @@ impl Lifecycle {
             IdleStep::Query => self.send(Record::QueryKeepAlive),
             IdleStep::Stop => {
                 log::info!("no Android window for the idle timeout, stopping");
-                self.begin_stop(AfterStop::Rest);
+                self.begin_stop(AfterStop::Rest, now);
             }
         }
     }
@@ -420,19 +433,31 @@ impl Lifecycle {
         self.effects.push(Effect::StatusChanged);
     }
 
-    fn begin_stop(&mut self, after: AfterStop) {
+    /// Asks a connected agent to shut Android down first, so its session
+    /// does not stop under a running `am shutdown`.
+    fn begin_stop(&mut self, after: AfterStop, now: Instant) {
         let link_up = match &self.phase {
             Phase::Running(run) => run.link == Link::Up,
             Phase::Booting(boot) => boot.stage == BootStage::Ready,
             _ => false,
         };
-        if link_up {
-            self.send(Record::Shutdown);
-        }
-        self.effects.push(Effect::DropAgent);
         self.effects.push(Effect::ReleaseSleepInhibitor);
         self.idle.disarm();
         self.tasks.clear();
+        if link_up {
+            self.send(Record::Shutdown);
+            self.phase = Phase::ShuttingDown {
+                after,
+                deadline: now + AGENT_SHUTDOWN_GRACE,
+            };
+            self.effects.push(Effect::StatusChanged);
+        } else {
+            self.finish_stop(after);
+        }
+    }
+
+    fn finish_stop(&mut self, after: AfterStop) {
+        self.effects.push(Effect::DropAgent);
         self.phase = Phase::Stopping(after);
         let venus = self.venus();
         self.effects.push(Effect::StopSession { venus });

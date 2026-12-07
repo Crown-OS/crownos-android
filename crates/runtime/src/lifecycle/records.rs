@@ -27,7 +27,7 @@ impl Lifecycle {
             other if !live => {
                 log::debug!("ignoring agent record {:#06x} after the stop", other.kind());
             }
-            Record::Hello { wire, bundle } => self.hello(wire, &bundle),
+            Record::Hello { wire, bundle } => self.hello(wire, &bundle, now),
             Record::Ready { boot_ms } => self.ready(boot_ms, now),
             Record::TaskOpened { task, package } => {
                 self.tasks.insert(task, Some(package));
@@ -48,12 +48,12 @@ impl Lifecycle {
             Record::KeepAlive { reasons } => {
                 if self.idle.keep_alive(reasons.any(), now) == IdleStep::Stop {
                     log::info!("nothing keeps Android awake, stopping");
-                    self.begin_stop(AfterStop::Rest);
+                    self.begin_stop(AfterStop::Rest, now);
                 } else {
                     self.effects.push(Effect::StatusChanged);
                 }
             }
-            Record::GsfId { id } => self.gsf_id(id),
+            Record::GsfId { id } => self.gsf_id(id, now),
             other => log::warn!("ignoring agent record {:#06x}", other.kind()),
         }
     }
@@ -69,7 +69,7 @@ impl Lifecycle {
         self.effects.push(Effect::StatusChanged);
     }
 
-    fn hello(&mut self, wire: u32, bundle: &str) {
+    fn hello(&mut self, wire: u32, bundle: &str, now: Instant) {
         let handshaking = match &self.phase {
             Phase::Booting(boot) => boot.stage == BootStage::Handshake,
             Phase::Running(run) => matches!(run.link, Link::Handshake { .. }),
@@ -80,9 +80,10 @@ impl Lifecycle {
         }
         if wire != WIRE_VERSION {
             self.effects.push(Effect::DropAgent);
-            self.trigger_safe_mode(&format!(
-                "crown-agent speaks wire version {wire}, not {WIRE_VERSION}."
-            ));
+            self.trigger_safe_mode(
+                &format!("crown-agent speaks wire version {wire}, not {WIRE_VERSION}."),
+                now,
+            );
             return;
         }
         let expected = self
@@ -93,7 +94,7 @@ impl Lifecycle {
                 "Android loaded bundle {bundle:?} instead of {:?}.",
                 expected.unwrap_or_default()
             );
-            self.trigger_safe_mode(&reason);
+            self.trigger_safe_mode(&reason, now);
             return;
         }
         match &mut self.phase {
@@ -177,7 +178,7 @@ impl Lifecycle {
             .is_some_and(|installed| installed.google_play)
             && self.persisted.gsf_id.is_none();
         if !wants_gsf {
-            self.finish_warm_up();
+            self.finish_warm_up(now);
             return;
         }
         if let Phase::Running(run) = &mut self.phase {
@@ -198,14 +199,14 @@ impl Lifecycle {
         };
         if now >= wait.until {
             run.gsf_wait = None;
-            self.finish_warm_up();
+            self.finish_warm_up(now);
         } else if now >= wait.next_query {
             wait.next_query = now + GSF_QUERY_INTERVAL;
             self.effects.push(Effect::SendAgent(Record::QueryGsfId));
         }
     }
 
-    fn gsf_id(&mut self, id: String) {
+    fn gsf_id(&mut self, id: String, now: Instant) {
         if id.is_empty() {
             return;
         }
@@ -217,11 +218,11 @@ impl Lifecycle {
         if let Phase::Running(run) = &mut self.phase
             && run.gsf_wait.take().is_some()
         {
-            self.finish_warm_up();
+            self.finish_warm_up(now);
         }
     }
 
-    fn finish_warm_up(&mut self) {
+    fn finish_warm_up(&mut self, now: Instant) {
         if !self.is_warming_up() {
             return;
         }
@@ -230,7 +231,7 @@ impl Lifecycle {
         self.report(Milestone::WarmUpFinished);
         let served = matches!(&self.phase, Phase::Running(run) if run.served_errands);
         if self.tasks.is_empty() && !served {
-            self.begin_stop(AfterStop::Rest);
+            self.begin_stop(AfterStop::Rest, now);
         }
     }
 }

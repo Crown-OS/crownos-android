@@ -10,6 +10,13 @@ pub enum Phase {
     },
     Booting(Boot),
     Running(Run),
+    /// `Shutdown` sent; the agent gets until `deadline` to close its
+    /// connection before the session stops under it.
+    ShuttingDown {
+        after: AfterStop,
+        deadline: Instant,
+    },
+    /// The host worker runs the stop sequence.
     Stopping(AfterStop),
 }
 
