@@ -44,8 +44,9 @@ impl Host for FakeHost {
     fn stop_session(&mut self, venus: bool) {
         self.record(format!("stop venus={venus}"));
     }
-    fn set_safe_mode(&mut self, enabled: bool) {
+    fn set_safe_mode(&mut self, enabled: bool) -> bool {
         self.record(format!("safe mode {enabled}"));
+        true
     }
     fn freeze(&mut self) {
         self.record("freeze");

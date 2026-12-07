@@ -36,7 +36,8 @@ pub enum Effect {
     DropAgent,
     /// Turn an errand into agent records or Waydroid calls.
     Perform(Errand),
-    /// `waydroid prop set persist.crownos.safe_mode`, effective next boot.
+    /// `waydroid prop set persist.crownos.safe_mode`, effective next boot,
+    /// then read it back and call [`super::Lifecycle::safe_mode_set`].
     SetSafeMode(bool),
     /// Freeze the container, then let the machine sleep.
     Freeze,

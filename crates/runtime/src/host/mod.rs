@@ -41,6 +41,12 @@ pub enum HostError {
     Command { command: String, detail: String },
     #[error("the container runs a session of uid {uid}")]
     OtherUser { uid: u32 },
+    #[error("Android reports {key} as {found:?} after it was set to {expected:?}")]
+    Unverified {
+        key: String,
+        expected: String,
+        found: String,
+    },
 }
 
 /// Polls `ready` until it returns `Some`, failing after `timeout`.

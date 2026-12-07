@@ -16,6 +16,12 @@ pub enum Notice {
     SessionStarted(Result<(), BootFailure>),
     /// The host worker finished the stop sequence.
     SessionStopped,
+    /// The host worker set the safe mode prop; `verified` when Android
+    /// read it back.
+    SafeModeSet {
+        enabled: bool,
+        verified: bool,
+    },
     /// logind: the machine is about to sleep (`true`) or woke up.
     Sleep(bool),
     /// `android.ron` changed the idle timeout.

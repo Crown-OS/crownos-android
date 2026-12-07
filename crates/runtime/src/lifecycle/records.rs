@@ -114,7 +114,7 @@ impl Lifecycle {
             Phase::Booting(boot) if boot.stage == BootStage::Ready => {
                 log::info!("Android is ready after {boot_ms} ms");
                 let safe_mode = boot.safe_mode;
-                self.boot_succeeded();
+                self.boot_succeeded(safe_mode);
                 self.phase = Phase::Running(Run {
                     safe_mode,
                     link: Link::Up,
@@ -142,22 +142,25 @@ impl Lifecycle {
         }
     }
 
-    fn boot_succeeded(&mut self) {
+    /// Android answers now, so a safe mode prop that it may have missed is
+    /// set again. A new bundle leaves safe mode at the next boot.
+    fn boot_succeeded(&mut self, safe_mode: bool) {
         self.persisted.failed_boots = 0;
+        self.persist();
         let installed_bundle = self
             .installed()
-            .and_then(|installed| installed.bundle.clone());
-        if self
+            .and_then(|installed| installed.bundle.as_ref());
+        let new_bundle = self
             .persisted
             .safe_mode_bundle
             .as_ref()
-            .is_some_and(|bundle| Some(bundle) != installed_bundle.as_ref())
-        {
+            .is_some_and(|bundle| Some(bundle) != installed_bundle);
+        if new_bundle {
             log::info!("a new bundle is installed, leaving safe mode at the next boot");
-            self.persisted.safe_mode_bundle = None;
             self.effects.push(Effect::SetSafeMode(false));
+        } else if safe_mode {
+            self.effects.push(Effect::SetSafeMode(true));
         }
-        self.persist();
     }
 
     fn perform_errands(&mut self) {

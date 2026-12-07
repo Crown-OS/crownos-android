@@ -58,9 +58,12 @@ impl Host for DbusHost {
         host::stop_session(&self.buses, venus);
     }
 
-    fn set_safe_mode(&mut self, enabled: bool) {
+    fn set_safe_mode(&mut self, enabled: bool) -> bool {
         let value = if enabled { "1" } else { "0" };
-        logged("set safe mode", waydroid::set_prop(SAFE_MODE_PROP, value));
+        let set = waydroid::set_prop(SAFE_MODE_PROP, value);
+        let verified = set.is_ok();
+        logged("set safe mode", set);
+        verified
     }
 
     fn freeze(&mut self) {

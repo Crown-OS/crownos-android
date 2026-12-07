@@ -52,16 +52,32 @@ impl Lifecycle {
         }
     }
 
+    /// Restarts in safe mode. Android may not answer now, so safe mode is
+    /// stored only when Android confirms the prop, and the restarted boot
+    /// sets it again.
     fn enter_safe_mode(&mut self, reason: String, now: Instant) {
         log::warn!("entering safe mode: {reason}");
         self.effects.push(Effect::SetSafeMode(true));
-        self.persisted.safe_mode_bundle = Some(
-            self.installed()
-                .and_then(|installed| installed.bundle.clone())
-                .unwrap_or_default(),
-        );
-        self.persist();
         self.report(Milestone::SafeModeEntered { reason });
         self.begin_stop(AfterStop::Restart { safe_mode: true }, now);
+    }
+
+    /// The answer to [`Effect::SetSafeMode`].
+    pub fn safe_mode_set(&mut self, enabled: bool, verified: bool) {
+        if !verified {
+            log::warn!(
+                "Android did not confirm safe mode {enabled}; it is set again at the next boot"
+            );
+            return;
+        }
+        let bundle = enabled.then(|| {
+            self.installed()
+                .and_then(|installed| installed.bundle.clone())
+                .unwrap_or_default()
+        });
+        if self.persisted.safe_mode_bundle != bundle {
+            self.persisted.safe_mode_bundle = bundle;
+            self.persist();
+        }
     }
 }

@@ -54,9 +54,27 @@ pub fn stop_session(session: &Connection) -> Result<(), HostError> {
     call(session, SESSION, "Stop", &())
 }
 
-/// Sets an Android property through the running session.
+/// Sets an Android property through the running session and reads it
+/// back. `waydroid prop set` exits 0 even when it cannot reach Android,
+/// so only the read shows that the value arrived.
 pub fn set_prop(key: &str, value: &str) -> Result<(), HostError> {
-    command::run(WAYDROID, &["prop", "set", key, value], COMMAND_TIMEOUT)
+    command::run(WAYDROID, &["prop", "set", key, value], COMMAND_TIMEOUT)?;
+    let found = get_prop(key)?;
+    if found == value {
+        Ok(())
+    } else {
+        Err(HostError::Unverified {
+            key: key.to_owned(),
+            expected: value.to_owned(),
+            found,
+        })
+    }
+}
+
+/// An Android property, empty when Android does not answer.
+pub fn get_prop(key: &str) -> Result<String, HostError> {
+    let printed = command::output(WAYDROID, &["prop", "get", key], COMMAND_TIMEOUT)?;
+    Ok(printed.trim().to_owned())
 }
 
 /// Starts an Android intent through the running session.

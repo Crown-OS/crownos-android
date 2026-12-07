@@ -196,6 +196,9 @@ impl Daemon {
                     let _ = reply.send(server, Ok(&()));
                 }
             }
+            Notice::SafeModeSet { enabled, verified } => {
+                self.lifecycle.safe_mode_set(enabled, verified);
+            }
             Notice::Sleep(sleeping) => self.lifecycle.prepare_for_sleep(sleeping),
             Notice::IdleMinutes(minutes) => self.lifecycle.set_idle_minutes(minutes, now),
             Notice::Diagnosed { reply, archive } => {

@@ -310,6 +310,7 @@ fn a_bundle_mismatch_restarts_android_once_in_safe_mode() {
             .iter()
             .any(|e| matches!(e, Effect::Report(Milestone::SafeModeEntered { .. })))
     );
+    lifecycle.safe_mode_set(true, true);
     assert_eq!(
         lifecycle.persisted().safe_mode_bundle.as_deref(),
         Some(BUNDLE)
@@ -440,8 +441,38 @@ fn a_new_bundle_leaves_safe_mode_at_the_next_boot() {
     lifecycle.submit(launch(), clock.now());
     let effects = boot(&mut lifecycle, &clock, BUNDLE);
     assert!(effects.contains(&Effect::SetSafeMode(false)));
-    assert_eq!(lifecycle.persisted().safe_mode_bundle, None);
     assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
+    lifecycle.safe_mode_set(false, true);
+    assert_eq!(lifecycle.persisted().safe_mode_bundle, None);
+}
+
+#[test]
+fn safe_mode_is_stored_only_once_android_confirms_it() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = lifecycle(&clock);
+    lifecycle.submit(launch(), clock.now());
+    lifecycle.session_started();
+    lifecycle.tick(clock.advance(READY_TIMEOUT));
+    assert!(
+        lifecycle
+            .take_effects()
+            .contains(&Effect::SetSafeMode(true))
+    );
+    lifecycle.safe_mode_set(true, false);
+    assert_eq!(lifecycle.persisted().safe_mode_bundle, None);
+
+    lifecycle.stopped(clock.now());
+    let effects = boot(&mut lifecycle, &clock, BUNDLE);
+    assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
+    assert!(
+        effects.contains(&Effect::SetSafeMode(true)),
+        "the restarted boot sets safe mode again"
+    );
+    lifecycle.safe_mode_set(true, true);
+    assert_eq!(
+        lifecycle.persisted().safe_mode_bundle.as_deref(),
+        Some(BUNDLE)
+    );
 }
 
 #[test]
