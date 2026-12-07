@@ -23,6 +23,7 @@ Ground rules for every agent:
   - K2 GO: no kernel has SW_SYNC. The HWC fork uses drm_syncobj for acquire fences and vgem for release fences.
   - K3 GO: measurement scripts ready.
   - DECISION DUE 2026-12-15: upstream drops the C binder in 7.4. Options are linux-cachyos-lts 6.18, or a CrownOS-built kernel without LTO using the Rust binder.
+  - Checked 2026-12-07 (ISO lane): linux-cachyos 7.3.7-2 has `CONFIG_ANDROID_BINDER_IPC` not set and `CONFIG_ANDROID_BINDER_IPC_RUST=y` (ThinLTO, BTF, `CONFIG_RUST=y`). So CachyOS builds the Rust binder, and the C binder already left linux-cachyos between 7.3.1 and 7.3.7. linux-cachyos-lts 6.18.66-2 has the C binder `=y` with `ANDROID_BINDERFS=y` and `LTO_NONE`. linux-cachyos-lts-nvidia-open 6.18.66-2 exists.
   - Details: `docs/decisions/s3-platform.md`.
 - [x] S4 Venus: chain analysis, the Mesa/ANGLE Android build, and the host render server build.
   - V1 GO, V2 GO, V4 GO but we would own about 3,000 lines of out-of-tree Mesa and virglrenderer patches, V3 NEEDS-RUNTIME.
@@ -36,6 +37,7 @@ Ground rules for every agent:
 
 ### Decisions
 - [x] D1: kernel after 7.3 is linux-cachyos-lts 6.18 (`docs/decisions/d1-kernel.md`).
+  - [!] Needs the user's review after the 2026-12-07 facts. The options are now: switch to linux-cachyos-lts before the next ISO to keep the C binder, or stay on linux-cachyos once the Rust binder passes the large-transaction test (#2422).
 
 ### Decision gate
 - [ ] Go/no-go review of S1 and S2, and the fallbacks chosen.
