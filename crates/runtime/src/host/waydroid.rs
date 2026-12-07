@@ -77,6 +77,12 @@ pub fn get_prop(key: &str) -> Result<String, HostError> {
     Ok(printed.trim().to_owned())
 }
 
+/// Opens `package` through the running session. Waydroid waits for
+/// Android to answer, up to the command timeout.
+pub fn launch_app(package: &str) -> Result<(), HostError> {
+    command::run(WAYDROID, &["app", "launch", package], COMMAND_TIMEOUT)
+}
+
 /// Starts an Android intent through the running session.
 pub fn launch_intent(action: &str, uri: &str) -> Result<(), HostError> {
     command::run(WAYDROID, &["app", "intent", action, uri], COMMAND_TIMEOUT)

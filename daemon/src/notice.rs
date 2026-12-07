@@ -22,6 +22,11 @@ pub enum Notice {
         enabled: bool,
         verified: bool,
     },
+    /// Waydroid opened `package`, or could not.
+    AppLaunched {
+        package: String,
+        result: Result<(), String>,
+    },
     /// logind: the machine is about to sleep (`true`) or woke up.
     Sleep(bool),
     /// `android.ron` changed the idle timeout.

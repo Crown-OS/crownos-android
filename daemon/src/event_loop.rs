@@ -186,7 +186,7 @@ impl Daemon {
 
     pub fn handle_notice(&mut self, server: &mut Server, notice: Notice, now: Instant) {
         match notice {
-            Notice::SessionStarted(Ok(())) => self.lifecycle.session_started(),
+            Notice::SessionStarted(Ok(())) => self.lifecycle.session_started(now),
             Notice::SessionStarted(Err(failure)) => self.lifecycle.session_failed(failure, now),
             Notice::SessionStopped => {
                 self.session = None;
@@ -197,6 +197,18 @@ impl Daemon {
             }
             Notice::SafeModeSet { enabled, verified } => {
                 self.lifecycle.safe_mode_set(enabled, verified);
+            }
+            Notice::AppLaunched { package, result } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    match result {
+                        Ok(()) => splashes.window_expected(&package, now),
+                        Err(reason) => {
+                            if let Err(error) = splashes.fail(&package, &reason, now) {
+                                log::warn!("could not show why {package} failed: {error}");
+                            }
+                        }
+                    }
+                }
             }
             Notice::Sleep(sleeping) => self.lifecycle.prepare_for_sleep(sleeping),
             Notice::IdleMinutes(minutes) => self.lifecycle.set_idle_minutes(minutes, now),

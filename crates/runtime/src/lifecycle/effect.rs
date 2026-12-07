@@ -46,6 +46,9 @@ pub enum Effect {
     DropAgent,
     /// Turn an errand into agent records or Waydroid calls.
     Perform(Errand),
+    /// Safe mode without the agent: open the app or link with
+    /// `waydroid app launch` or `waydroid app intent`. Never an install.
+    PerformThroughWaydroid(Errand),
     /// `waydroid prop set persist.crownos.safe_mode`, effective next boot,
     /// then read it back and call [`super::Lifecycle::safe_mode_set`].
     SetSafeMode(bool),

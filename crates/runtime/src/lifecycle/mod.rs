@@ -35,6 +35,9 @@ pub const AGENT_RECONNECT_GRACE: Duration = Duration::from_secs(30);
 /// How long Android gets to shut down after `Shutdown`, before its session
 /// stops. The agent's `am shutdown` itself waits up to 3 s.
 pub const AGENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
+/// Why an install fails in safe mode while the agent is away.
+const INSTALL_NEEDS_AGENT: &str =
+    "Apps cannot be installed while Android runs in safe mode without its agent.";
 /// Boots in a row without `Ready` that turn on safe mode.
 pub const FAILED_BOOTS_FOR_SAFE_MODE: u32 = 3;
 
@@ -162,6 +165,7 @@ impl Lifecycle {
                 let lost = run
                     .link
                     .lost_since()
+                    .filter(|_| !run.safe_mode)
                     .map(|since| since + AGENT_RECONNECT_GRACE);
                 let gsf = run.gsf_wait.map(|wait| wait.next_query.min(wait.until));
                 let idle = (run.link == Link::Up)
@@ -240,16 +244,12 @@ impl Lifecycle {
             });
         }
         match &mut self.phase {
-            Phase::Running(run) if run.link == Link::Up => {
+            Phase::Running(run) => {
                 run.served_errands = true;
-                if self.idle.is_armed() {
+                if run.link == Link::Up && self.idle.is_armed() {
                     self.idle.arm(now);
                 }
-                self.effects.push(Effect::Perform(errand));
-                LaunchOutcome::Opening
-            }
-            Phase::Running(_) => {
-                self.errands.push(errand);
+                self.dispatch(errand);
                 LaunchOutcome::Opening
             }
             Phase::Booting(_) | Phase::ShuttingDown { .. } | Phase::Stopping(_) => {
@@ -281,11 +281,19 @@ impl Lifecycle {
         }
     }
 
-    /// The host worker started the container and the session unit.
-    pub fn session_started(&mut self) {
-        if let Phase::Booting(boot) = &mut self.phase
-            && boot.stage == BootStage::Session
-        {
+    /// The host worker started the container and the session unit. Safe
+    /// mode does not wait for the agent's `Ready`, because the agent may be
+    /// the part that fails.
+    pub fn session_started(&mut self, now: Instant) {
+        let Phase::Booting(boot) = &mut self.phase else {
+            return;
+        };
+        if boot.stage != BootStage::Session {
+            return;
+        }
+        if boot.safe_mode {
+            self.run_safe_mode_without_agent(now);
+        } else {
             boot.stage = BootStage::Agent;
         }
     }
@@ -393,13 +401,16 @@ impl Lifecycle {
             }
             Phase::Running(run) => {
                 if let Some(since) = run.link.lost_since() {
-                    if now >= since + AGENT_RECONNECT_GRACE {
+                    if !run.safe_mode && now >= since + AGENT_RECONNECT_GRACE {
                         self.report(Milestone::BootFailed {
                             reason: "Android stopped responding.".into(),
                         });
                         self.fail_errands("Android stopped responding.");
                         self.begin_stop(AfterStop::Rest, now);
                     }
+                    return;
+                }
+                if run.link != Link::Up {
                     return;
                 }
                 self.poll_gsf_wait(now);
@@ -506,6 +517,26 @@ impl Lifecycle {
                     }
                 }
             }
+        }
+    }
+
+    /// Hands `errand` to the agent while it is up. In safe mode without the
+    /// agent, Waydroid opens apps and links itself. Otherwise the errand
+    /// waits for the agent.
+    fn dispatch(&mut self, errand: Errand) {
+        match &self.phase {
+            Phase::Running(run) if run.link == Link::Up => {
+                self.effects.push(Effect::Perform(errand));
+            }
+            Phase::Running(run) if run.safe_mode => match errand {
+                Errand::Install { guest_path } => self.report(Milestone::InstallFinished {
+                    path: guest_path,
+                    ok: false,
+                    message: INSTALL_NEEDS_AGENT.to_owned(),
+                }),
+                other => self.effects.push(Effect::PerformThroughWaydroid(other)),
+            },
+            _ => self.errands.push(errand),
         }
     }
 

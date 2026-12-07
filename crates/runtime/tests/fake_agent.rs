@@ -175,7 +175,7 @@ fn boot_through_the_agent(trickle: bool) -> (Daemon, JoinHandle<Vec<Record>>) {
         },
         Instant::now(),
     );
-    daemon.lifecycle.session_started();
+    daemon.lifecycle.session_started(Instant::now());
     daemon.lifecycle.agent_connected();
     daemon.run_until(|lifecycle| lifecycle.windows() == 1);
     (daemon, agent)

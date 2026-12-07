@@ -91,6 +91,13 @@ impl Lifecycle {
         }
         if wire != WIRE_VERSION {
             self.effects.push(Effect::DropAgent);
+            if let Phase::Running(run) = &mut self.phase
+                && run.safe_mode
+            {
+                log::warn!("crown-agent speaks wire version {wire}; safe mode runs on without it");
+                run.link = Link::Refused;
+                return;
+            }
             self.trigger_safe_mode(
                 &format!("crown-agent speaks wire version {wire}, not {WIRE_VERSION}."),
                 now,
@@ -142,11 +149,15 @@ impl Lifecycle {
                 self.effects.push(Effect::StatusChanged);
             }
             Phase::Running(run) if matches!(run.link, Link::AwaitReady { .. }) => {
+                let warm_up_waits = run.gsf_wait.is_none() && self.is_warming_up();
                 if let Phase::Running(run) = &mut self.phase {
                     run.link = Link::Up;
                 }
                 self.idle.arm_if_idle(self.tasks.is_empty(), now);
                 self.perform_errands();
+                if warm_up_waits {
+                    self.warm_up_ready(now);
+                }
                 self.effects.push(Effect::StatusChanged);
             }
             _ => {}
@@ -174,6 +185,23 @@ impl Lifecycle {
         }
     }
 
+    /// A safe mode session that runs before, or without, the agent. Errands
+    /// go through Waydroid until the agent connects; the warm-up and the
+    /// idle stop wait for it, as only the agent knows the windows.
+    pub(super) fn run_safe_mode_without_agent(&mut self, now: Instant) {
+        log::info!("safe mode: Android runs without waiting for the agent");
+        self.boot_succeeded(true);
+        self.phase = Phase::Running(Run {
+            safe_mode: true,
+            link: Link::Lost { since: now },
+            gsf_wait: None,
+            served_errands: false,
+        });
+        self.effects.push(Effect::HoldSleepInhibitor);
+        self.perform_errands();
+        self.effects.push(Effect::StatusChanged);
+    }
+
     fn perform_errands(&mut self) {
         if self.errands.is_empty() {
             return;
@@ -181,9 +209,9 @@ impl Lifecycle {
         if let Phase::Running(run) = &mut self.phase {
             run.served_errands = true;
         }
-        let errands = std::mem::take(&mut self.errands);
-        self.effects
-            .extend(errands.into_iter().map(Effect::Perform));
+        for errand in std::mem::take(&mut self.errands) {
+            self.dispatch(errand);
+        }
     }
 
     fn warm_up_ready(&mut self, now: Instant) {

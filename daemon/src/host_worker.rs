@@ -21,6 +21,8 @@ pub trait Host: Send {
     fn hold_sleep_inhibitor(&mut self, notifier: &Notifier);
     fn release_sleep_inhibitor(&mut self);
     fn launch_intent(&mut self, action: &str, uri: &str);
+    /// `waydroid app launch`, for safe mode without the agent.
+    fn launch_app(&mut self, package: &str) -> Result<(), String>;
     fn retry_setup(&mut self);
 }
 
@@ -34,6 +36,7 @@ pub enum Job {
     HoldSleepInhibitor,
     ReleaseSleepInhibitor,
     LaunchIntent { action: &'static str, uri: String },
+    LaunchApp { package: String },
     RetrySetup,
 }
 
@@ -91,6 +94,10 @@ fn run(host: &mut dyn Host, job: Job, notifier: &Notifier) -> Option<Notice> {
         Job::HoldSleepInhibitor => host.hold_sleep_inhibitor(notifier),
         Job::ReleaseSleepInhibitor => host.release_sleep_inhibitor(),
         Job::LaunchIntent { action, uri } => host.launch_intent(action, &uri),
+        Job::LaunchApp { package } => {
+            let result = host.launch_app(&package);
+            return Some(Notice::AppLaunched { package, result });
+        }
         Job::RetrySetup => host.retry_setup(),
     }
     None

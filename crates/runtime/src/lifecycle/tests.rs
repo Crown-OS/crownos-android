@@ -65,7 +65,7 @@ fn hello(bundle: &str) -> Record {
 
 /// Runs the boot the lifecycle just asked for up to `Ready`.
 fn boot(lifecycle: &mut Lifecycle, clock: &FakeClock, bundle: &str) -> Vec<Effect> {
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     assert!(lifecycle.wants_agent());
     lifecycle.agent_connected();
     lifecycle.agent_record(hello(bundle), clock.now());
@@ -137,7 +137,7 @@ fn the_queued_launch_goes_out_once_android_is_ready() {
     let clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     lifecycle.agent_connected();
     let effects = lifecycle.take_effects();
     assert!(sends(&effects, &hello(BUNDLE)));
@@ -293,7 +293,7 @@ fn a_bundle_mismatch_restarts_android_once_in_safe_mode() {
     let clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     lifecycle.agent_connected();
     lifecycle.agent_record(hello("2026.10.0"), clock.now());
     let effects = lifecycle.take_effects();
@@ -319,7 +319,7 @@ fn a_bundle_mismatch_restarts_android_once_in_safe_mode() {
     lifecycle.stopped(clock.now());
     assert!(starts(&lifecycle.take_effects()));
     let effects = boot(&mut lifecycle, &clock, "2026.10.0");
-    assert!(effects.contains(&Effect::Perform(launch())));
+    assert!(effects.contains(&Effect::PerformThroughWaydroid(launch())));
     assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
 }
 
@@ -328,7 +328,7 @@ fn no_ready_within_two_minutes_triggers_safe_mode() {
     let mut clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     lifecycle.take_effects();
     let now = clock.advance(READY_TIMEOUT);
     lifecycle.tick(now);
@@ -338,26 +338,62 @@ fn no_ready_within_two_minutes_triggers_safe_mode() {
 }
 
 #[test]
-fn a_failed_safe_mode_boot_is_not_restarted_again() {
+fn a_safe_mode_session_runs_without_waiting_for_the_agent() {
     let mut clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     let now = clock.advance(READY_TIMEOUT);
     lifecycle.tick(now);
     lifecycle.stopped(now);
-    lifecycle.session_started();
     lifecycle.take_effects();
-    let now = clock.advance(READY_TIMEOUT);
-    lifecycle.tick(now);
+    lifecycle.session_started(now);
     let effects = lifecycle.take_effects();
-    assert!(!effects.contains(&Effect::SetSafeMode(true)));
-    assert!(effects.contains(&Effect::FailSplash {
-        package: PACKAGE.into(),
-        reason: "Android did not finish starting in time.".into(),
-    }));
-    lifecycle.stopped(now);
-    assert_eq!(lifecycle.state(), RuntimeState::Stopped);
+    assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
+    assert!(effects.contains(&Effect::PerformThroughWaydroid(launch())));
+    assert!(effects.contains(&Effect::SetSafeMode(true)));
+    assert!(lifecycle.wants_agent(), "the agent is still welcome");
+
+    lifecycle.submit(
+        Errand::Install {
+            guest_path: "/data/crownos/inbox/a.apk".into(),
+        },
+        now,
+    );
+    assert!(lifecycle.take_effects().iter().any(|effect| matches!(
+        effect,
+        Effect::Report(Milestone::InstallFinished { ok: false, .. })
+    )));
+
+    lifecycle.tick(clock.advance(READY_TIMEOUT + AGENT_RECONNECT_GRACE));
+    assert!(!stops(&lifecycle.take_effects()));
+    assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
+}
+
+#[test]
+fn safe_mode_runs_on_when_the_agent_speaks_another_wire_version() {
+    let clock = FakeClock::new();
+    let persisted = Persisted {
+        safe_mode_bundle: Some(BUNDLE.into()),
+        ..warmed()
+    };
+    let mut lifecycle = Lifecycle::new(persisted, 5);
+    lifecycle.set_installation(installed(false, GpuTier::Native), clock.now());
+    lifecycle.submit(launch(), clock.now());
+    lifecycle.session_started(clock.now());
+    lifecycle.agent_connected();
+    lifecycle.agent_record(
+        Record::Hello {
+            wire: WIRE_VERSION + 1,
+            bundle: BUNDLE.into(),
+        },
+        clock.now(),
+    );
+    let effects = lifecycle.take_effects();
+    assert!(effects.contains(&Effect::DropAgent));
+    assert!(!stops(&effects));
+    assert!(!lifecycle.wants_agent());
+    assert_eq!(lifecycle.state(), RuntimeState::SafeMode);
 }
 
 #[test]
@@ -399,7 +435,7 @@ fn the_first_boot_after_setup_gets_more_time() {
     let mut clock = FakeClock::new();
     let mut lifecycle = Lifecycle::new(Persisted::default(), 5);
     lifecycle.set_installation(installed(false, GpuTier::Native), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     lifecycle.take_effects();
     lifecycle.tick(clock.advance(READY_TIMEOUT));
     assert_eq!(lifecycle.state(), RuntimeState::Starting);
@@ -451,7 +487,7 @@ fn safe_mode_is_stored_only_once_android_confirms_it() {
     let mut clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
-    lifecycle.session_started();
+    lifecycle.session_started(clock.now());
     lifecycle.tick(clock.advance(READY_TIMEOUT));
     assert!(
         lifecycle

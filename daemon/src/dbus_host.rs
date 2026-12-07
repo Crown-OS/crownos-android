@@ -105,6 +105,13 @@ impl Host for DbusHost {
         logged("start the intent", waydroid::launch_intent(action, uri));
     }
 
+    fn launch_app(&mut self, package: &str) -> Result<(), String> {
+        waydroid::launch_app(package).map_err(|error| {
+            log::warn!("could not open {package}: {error}");
+            format!("Android could not open the app: {error}")
+        })
+    }
+
     fn retry_setup(&mut self) {
         let started = self
             .buses

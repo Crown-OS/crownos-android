@@ -69,13 +69,15 @@ pub enum Link {
     Lost {
         since: Instant,
     },
+    /// Safe mode runs on without an agent that speaks another wire version.
+    Refused,
 }
 
 impl Link {
     /// When the agent went away, unless the link is up.
     pub fn lost_since(self) -> Option<Instant> {
         match self {
-            Self::Up => None,
+            Self::Up | Self::Refused => None,
             Self::Handshake { lost_since } | Self::AwaitReady { lost_since } => Some(lost_since),
             Self::Lost { since } => Some(since),
         }

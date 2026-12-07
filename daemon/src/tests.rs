@@ -63,6 +63,10 @@ impl Host for FakeHost {
     fn launch_intent(&mut self, action: &str, uri: &str) {
         self.record(format!("intent {action} {uri}"));
     }
+    fn launch_app(&mut self, package: &str) -> Result<(), String> {
+        self.record(format!("launch {package}"));
+        Ok(())
+    }
     fn retry_setup(&mut self) {
         self.record("retry setup");
     }
