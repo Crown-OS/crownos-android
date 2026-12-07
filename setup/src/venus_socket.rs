@@ -1,7 +1,8 @@
 //! The directory of the Venus vtest socket inside each user's Android data,
 //! `~/.local/share/waydroid/data/crownos/venus`. Android owns `data` when the
 //! desktop user is not uid 1000, so the render server cannot create it; root
-//! does, here, for every user whose Android data exists.
+//! does, here, for every user whose Android data exists. `crownos` is
+//! root:root 0711, as the agent makes it, so nobody can replace a name in it.
 
 use std::fs;
 use std::io;
@@ -15,32 +16,35 @@ use crate::Paths;
 use crate::util::{nofollow, passwd};
 
 const ANDROID_DATA: [&str; 4] = [".local", "share", "waydroid", "data"];
-const SOCKET_DIRS: [&str; 2] = ["crownos", "venus"];
+const CROWNOS_DIR: &str = "crownos";
+const SOCKET_DIR: &str = "venus";
 const SOCKET_DIR_MODE: u32 = 0o711;
 
-/// Creates `data/crownos` and `data/crownos/venus`, mode 0711 and owned by
-/// the owner of the home directory, for every regular user. Nothing else is
-/// chowned, and no symlink below the home directory is followed.
+/// Creates `data/crownos`, owned by the owner of the filesystem root
+/// (root:root on a real system), and `data/crownos/venus`, owned by the
+/// owner of the home directory, both mode 0711, for every regular user.
+/// Nothing else is chowned, and no symlink below the home directory is
+/// followed.
 pub fn prepare(paths: &Paths) -> anyhow::Result<()> {
     let passwd_text = fs::read_to_string(paths.passwd())?;
+    let root = fs::metadata(paths.root())?;
     for home in passwd::user_homes(&passwd_text) {
-        if let Err(error) = prepare_home(&paths.home(home)) {
+        if let Err(error) = prepare_home(&paths.home(home), &root) {
             log::warn!("could not prepare the Venus socket directory of {home}: {error}");
         }
     }
     Ok(())
 }
 
-fn prepare_home(home: &Path) -> io::Result<()> {
+fn prepare_home(home: &Path, root: &fs::Metadata) -> io::Result<()> {
     let owner = fs::metadata(home)?;
-    let mut dir = match nofollow::open_dir(home, &ANDROID_DATA) {
+    let data = match nofollow::open_dir(home, &ANDROID_DATA) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    for name in SOCKET_DIRS {
-        dir = owned_subdir(&dir, name, owner.uid(), owner.gid())?;
-    }
+    let crownos = owned_subdir(&data, CROWNOS_DIR, root.uid(), root.gid())?;
+    owned_subdir(&crownos, SOCKET_DIR, owner.uid(), owner.gid())?;
     Ok(())
 }
 
@@ -98,6 +102,10 @@ mod tests {
             let venus = data.join("crownos/venus");
             assert_eq!(mode(&data.join("crownos"))?, SOCKET_DIR_MODE);
             assert_eq!(mode(&venus)?, SOCKET_DIR_MODE);
+            assert_eq!(
+                fs::metadata(data.join("crownos"))?.uid(),
+                fs::metadata(&*root)?.uid()
+            );
             assert_eq!(fs::metadata(&venus)?.uid(), fs::metadata(&alice)?.uid());
         }
         assert!(!root.join("home/bob/.local").exists());

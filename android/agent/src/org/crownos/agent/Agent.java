@@ -3,7 +3,6 @@ package org.crownos.agent;
 import android.net.LocalServerSocket;
 import android.os.Process;
 import android.os.SystemClock;
-import android.system.ErrnoException;
 
 import java.io.IOException;
 import java.util.function.IntPredicate;
@@ -14,9 +13,10 @@ import org.crownos.agent.link.PeerLink;
 import org.crownos.agent.link.Sockets;
 import org.crownos.agent.platform.Services;
 import org.crownos.agent.platform.SystemProps;
-import org.crownos.agent.policy.InboxPolicy;
+import org.crownos.agent.system.AgentDirectories;
 import org.crownos.agent.system.BootClock;
 import org.crownos.agent.system.BootSettings;
+import org.crownos.agent.system.DirectoryHandle;
 import org.crownos.agent.system.HostUser;
 import org.crownos.agent.system.keepalive.KeepAliveSignals;
 import org.crownos.agent.task.TaskCoordinator;
@@ -29,8 +29,7 @@ import org.crownos.agent.wire.RecordSink;
 /** Wires the sockets, the task coordinator and the boot sequence together. */
 final class Agent {
     private static final String HWC_SOCKET = "crown_agent";
-    private static final String DATA_DIRECTORY = "/data/crownos";
-    private static final String DAEMON_SOCKET = DATA_DIRECTORY + "/agent.sock";
+    private static final String DAEMON_SOCKET_NAME = "agent.sock";
     /** The fixed Android display the atlas packs (contract 11). */
     private static final int DEFAULT_DISPLAY_SIZE = 4096;
     private static final long BOOT_POLL_MILLIS = 250;
@@ -49,7 +48,7 @@ final class Agent {
                 SystemProps.getInt("persist.waydroid.width", DEFAULT_DISPLAY_SIZE),
                 SystemProps.getInt("persist.waydroid.height", DEFAULT_DISPLAY_SIZE),
                 sink(hwc), sink(daemon));
-        DaemonSession daemonSession = new DaemonSession(coordinator, sink(daemon), KeepAliveSignals.probe());
+        DaemonSession daemonSession = new DaemonSession(coordinator, sink(daemon), KeepAliveSignals.probe(), host);
         if (hwc != null) {
             hwc.start(new HwcSession(coordinator));
         }
@@ -96,12 +95,10 @@ final class Agent {
     }
 
     private LocalServerSocket daemonSocket() {
-        try {
-            host.ownDirectory(DATA_DIRECTORY);
-            host.ownDirectory(InboxPolicy.INBOX_DIRECTORY);
-            return Sockets.ownedBy(DAEMON_SOCKET, host.uid, host.gid);
-        } catch (ErrnoException | IOException e) {
-            AgentLog.error("no daemon socket at " + DAEMON_SOCKET, e);
+        try (DirectoryHandle crownos = AgentDirectories.prepare(host)) {
+            return Sockets.ownedBy(crownos, DAEMON_SOCKET_NAME, host.uid, host.gid);
+        } catch (IOException e) {
+            AgentLog.error("no daemon socket in /data/crownos", e);
             return null;
         }
     }

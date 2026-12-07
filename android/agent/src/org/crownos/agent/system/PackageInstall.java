@@ -15,12 +15,14 @@ import java.io.IOException;
 import org.crownos.agent.platform.Hidden;
 import org.crownos.agent.platform.HiddenApiException;
 import org.crownos.agent.platform.Services;
+import org.crownos.agent.policy.InboxPolicy;
 import org.crownos.agent.util.AgentLog;
 
 /**
- * Installs one APK from the inbox through a PackageInstaller session. The file is opened with
- * O_NOFOLLOW and must be a regular file, so a symlink planted in the user-owned inbox can never make
- * root install something else. The inbox file is removed afterwards either way.
+ * Installs one APK from the inbox through a PackageInstaller session. The inbox is reached by
+ * descriptor, and the file is opened through it with O_NOFOLLOW and O_NONBLOCK and must be a regular
+ * file, so nothing the host user plants in the inbox can make root install, block on or remove
+ * something else. The inbox file is removed afterwards either way.
  */
 public final class PackageInstall {
     private static final String SESSION_FILE = "base.apk";
@@ -29,24 +31,34 @@ public final class PackageInstall {
     private PackageInstall() {
     }
 
-    public static InstallOutcome install(String path) {
+    /** Installs the inbox file {@code fileName}, a bare name that {@code InboxPolicy} accepted. */
+    public static InstallOutcome install(String fileName, HostUser host) {
+        try (DirectoryHandle inbox = AgentDirectories.openInbox(host)) {
+            return installFrom(inbox, fileName);
+        } catch (IOException e) {
+            return InstallOutcome.failed("cannot open the inbox: " + e.getMessage());
+        }
+    }
+
+    private static InstallOutcome installFrom(DirectoryHandle inbox, String fileName) {
+        String shownPath = InboxPolicy.INBOX + fileName;
         FileDescriptor apk;
         try {
-            apk = Os.open(path, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
-        } catch (ErrnoException e) {
-            return InstallOutcome.failed("cannot open " + path + ": " + e.getMessage());
+            apk = inbox.openFile(fileName);
+        } catch (IOException e) {
+            return InstallOutcome.failed("cannot open " + e.getMessage());
         }
         try {
             StructStat status = Os.fstat(apk);
             if (!OsConstants.S_ISREG(status.st_mode)) {
-                return InstallOutcome.failed(path + " is not a regular file");
+                return InstallOutcome.failed(shownPath + " is not a regular file");
             }
             return commit(apk, status.st_size);
         } catch (ErrnoException e) {
-            return InstallOutcome.failed("cannot read " + path + ": " + e.getMessage());
+            return InstallOutcome.failed("cannot read " + shownPath + ": " + e.getMessage());
         } finally {
             closeQuietly(apk);
-            removeQuietly(path);
+            removeQuietly(inbox, fileName);
         }
     }
 
@@ -128,11 +140,11 @@ public final class PackageInstall {
         }
     }
 
-    private static void removeQuietly(String path) {
+    private static void removeQuietly(DirectoryHandle inbox, String fileName) {
         try {
-            Os.remove(path);
-        } catch (ErrnoException e) {
-            AgentLog.warn("cannot remove " + path + ": " + e.getMessage());
+            inbox.remove(fileName);
+        } catch (IOException e) {
+            AgentLog.warn("cannot remove " + e.getMessage());
         }
     }
 }

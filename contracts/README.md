@@ -123,8 +123,11 @@ The D-Bus `Notify` path keeps reading the `value` hint as percent. Lane L7 also 
 | `/var/lib/crownos/android/` | root | `pending`, `setup.json`, `staging/`, `images/<system>-<vendor>/`, `bundles/<version>/` |
 | `~/.local/share/crownos/android/` | user | `XDG_DATA_HOME` of the Waydroid session, with `waydroid` symlinked to `~/.local/share/waydroid` |
 | `$XDG_RUNTIME_DIR/crownos/android-wayland.sock` | user | security-context socket handed to Waydroid as `WAYLAND_DISPLAY` |
-| `/dev/socket/crown_agent` | container | HWC ⇄ agent, mode 0660 root:system |
-| `/data/crownos/agent.sock` | container | daemon ⇄ agent, mode 0600 owned by the host user's uid |
+| `/dev/socket/crown_agent` | container | HWC ⇄ agent, mode 0660 system:graphics |
+| `/data/crownos/` | root:root, 0711 | made by the agent and by setup. Nobody else can add or replace a name in it |
+| `/data/crownos/agent.sock` | host user | daemon ⇄ agent, mode 0600 |
+| `/data/crownos/inbox/` | host user, 0700 | APKs that `crown-android install` copies in for the agent |
+| `/data/crownos/venus/` | host user, 0711 | `venus.sock`, Venus tier only. Setup and the render server make it; the agent never touches it |
 
 ### Polkit actions
 - `50-crownos-android.rules` grants `org.freedesktop.systemd1.manage-units`, start and stop only, for `waydroid-container.service` and `crownos-android-setup.service`, to active local sessions, with no password. The daemon and "Try again" use it.
