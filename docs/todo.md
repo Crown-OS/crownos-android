@@ -79,5 +79,5 @@ Ground rules for every agent:
 ## Wave 5: review
 - [~] Code review (Rust and Java; C++ and repo diffs) and cross-component consistency review
 - [~] Security review
-- [~] Review fixes, agent and setup lane (branch `fix/android-agent-setup`): S-M1, X-H1, R3-H2, S-L2 (agent side), S-L3, S-L4, X-H2, R3-M7, R3-L11, R3-L12 and R3-L17 (CLI part) fixed, plus three integration items. See `review-findings.md`.
+- [x] Review fixes on branches `fix/android-review` (crownpositor, crownos-settings, crownos-waydroid-hwc, crownos-iso, migration-assistant) and `fix/android-agent-setup` (crownos-android, with `fix/android-runtime` merged). Every finding is fixed except R4-L2 (documented) and X-L2 (accepted). See `review-findings.md`. None of it has run in Waydroid yet: that is E1.
 - [ ] Release checklist
