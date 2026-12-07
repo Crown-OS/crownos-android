@@ -129,8 +129,7 @@ impl Splashes {
             now + SPLASH_LIFETIME,
         );
         self.state.windows.push(window);
-        self.connection.flush()?;
-        Ok(())
+        self.send_requests()
     }
 
     /// Shows why `package` did not open and closes its splash shortly after.
@@ -204,6 +203,12 @@ impl Splashes {
     /// Dispatches queued events and flushes requests; call before polling.
     pub fn flush(&mut self) -> Result<(), SplashError> {
         self.queue.dispatch_pending(&mut self.state)?;
+        self.send_requests()
+    }
+
+    /// Writes the queued requests. A full socket is not an error: the rest
+    /// goes out with the flush before the next poll.
+    fn send_requests(&self) -> Result<(), SplashError> {
         match self.connection.flush() {
             Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
             other => Ok(other?),

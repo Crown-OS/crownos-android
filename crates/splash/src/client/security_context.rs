@@ -58,7 +58,7 @@ impl Splashes {
         context.set_instance_id(instance_id.into());
         context.commit();
         context.destroy();
-        self.connection.flush()?;
+        self.send_requests()?;
         Ok(SecurityContext {
             path: path.to_owned(),
             _close_peer: close_peer,
