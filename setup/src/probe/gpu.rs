@@ -169,9 +169,28 @@ pub fn choose(
         }))
 }
 
-/// [`choose`] over the machine's sysfs and procfs.
-pub fn detect(sys: &Path, proc_root: &Path) -> anyhow::Result<Graphics> {
-    Ok(choose(&cards(sys)?, || venus::detect(sys, proc_root))?)
+/// [`choose`] over the machine's sysfs and procfs. Venus counts only when
+/// `crownos-android-venus` installed its overlay at `venus_overlay`.
+pub fn detect(sys: &Path, proc_root: &Path, venus_overlay: &Path) -> anyhow::Result<Graphics> {
+    Ok(choose(&cards(sys)?, || {
+        Ok(venus_if_installed(
+            venus::detect(sys, proc_root)?,
+            venus_overlay,
+        ))
+    })?)
+}
+
+/// `support`, unless the Venus overlay files are missing, for example on a
+/// hybrid laptop in MUX dGPU mode without `crownos-android-venus`.
+fn venus_if_installed(support: Option<Support>, venus_overlay: &Path) -> Option<Support> {
+    if support.is_some() && !venus_overlay.is_dir() {
+        log::warn!(
+            "the GPU supports the Venus tier, but {} is missing because crownos-android-venus is not installed; using software rendering",
+            venus_overlay.display()
+        );
+        return None;
+    }
+    support
 }
 
 fn dev_node(name: &str) -> PathBuf {
@@ -331,6 +350,19 @@ mod tests {
                 .iter()
                 .any(|(key, _)| *key == "mesa.vtest.socket.name")
         );
+    }
+
+    #[test]
+    fn venus_needs_its_overlay_files() -> io::Result<()> {
+        let installed = Scratch::new("venus-overlay")?;
+        let support = || venus_on("/dev/dri/renderD129")().ok().flatten();
+        assert!(venus_if_installed(support(), &installed).is_some());
+        assert_eq!(
+            venus_if_installed(support(), &installed.join("missing")),
+            None
+        );
+        assert_eq!(venus_if_installed(None, &installed), None);
+        Ok(())
     }
 
     #[test]
