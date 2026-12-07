@@ -15,7 +15,7 @@ Done on 2026-11-05:
 Still open:
 - **Lockfiles.** Refresh the Cargo.lock files of the existing repos after the merges. Review the installer's lock refresh commit `2991783`, which may reflect the user's uncommitted crownui working copy.
 - **Handlers.** Optionally make `crown-android-handler.desktop` (APK) and `crown-android-market-handler.desktop` (market links) the defaults in the ISO's `mimeapps.list`.
-- **Venus release asset.** Upload `~/.cache/crownos-android/venus/dist/crownos-android-venus-2026.11.0.tar.zst` as release `venus-2026.11.0` on Crown-OS/crownos-android. The PKGBUILD pins its sha256 and commit `fce7d14`.
+- **Venus release asset.** Upload `~/.cache/crownos-android/venus/dist/crownos-android-venus-2026.11.0.tar.zst` as release `venus-2026.11.0` on Crown-OS/crownos-android. `packaging/PKGBUILD` pins its sha256.
 - **Spike script.** Done in `60d1835`: `spikes/s4-venus/runtime-test.sh` uses `crownos-android-render.service`.
 
 ## User, when merging into their own repos
@@ -35,7 +35,7 @@ Still open:
 - Frames, resize and raise latency: need Perfetto inside Android, tracing spans in crownpositor and wp_presentation instrumentation in the HWC.
 
 ## Release
-- **Artifacts.** Publish crownos-android and crownos-android-venus, plus `bundle-<version>.tar.zst` with `manifest.json` and `manifest.json.minisig` at its root, from the crownos-android release. Then update the PKGBUILD commit pins.
+- **Artifacts.** Publish crownos-android and crownos-android-venus, plus `bundle-<version>.tar.zst` with `manifest.json` and `manifest.json.minisig` at its root, from the crownos-android release. `packaging/PKGBUILD` (ported from crownos-pkgbuilds `10bb0fa`, `3f68ffe` and `9349b9c`) builds both split packages from the tagged checkout and takes the bundle from the `v<pkgver>` release, so upload the bundle before the package job runs. crownos-android has no package workflow yet.
 - **Signing key.** Generate the release minisign key, replacing the dev key in `setup/src/keys.rs` and its test fixture. The dev secret is `~/.cache/crownos-android/keys/crownos-android-dev.key`; it is for development only.
 - **CI.** Decide whether CI runs `install-test.sh --android`, which needs e2fsprogs.
 - **ISO size.** `crownos-android-venus` pulls `nvidia-utils` into the offline mirror, which makes the ISO bigger.

@@ -1,0 +1,91 @@
+# Maintainer: marvelxcodes <ramakrishnan0046@gmail.com>
+#
+# Builds the checkout this file lives in, so run makepkg from packaging/ with
+# the sibling path dependencies checked out next to the repository:
+# ../crownos-config, ../crownos-ipc and ../crownos-protocols (plus whatever
+# those path-depend on, such as ../vendor).
+#
+# Two packages come from one build:
+# - crownos-android: the daemon, the CLI, the root setup service, everything
+#   under rootfs/ as it is, and the signed overlay bundle. The bundle archive
+#   comes from this release and needs no checksum here: the setup service
+#   verifies the manifest signature and the sha256 of each file before it
+#   trusts the bundle. crown-androidd writes the APK and market link handler
+#   desktop entries itself, when Android apps are set up.
+# - crownos-android-venus: the Venus tier for NVIDIA-only machines, from the
+#   reproducible tarball that venus/build.sh makes, pinned by sha256, so the
+#   package build needs no Android NDK.
+
+pkgbase=crownos-android
+pkgname=(crownos-android crownos-android-venus)
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Android apps in native CrownOS windows, run by one Waydroid session"
+arch=(x86_64)
+url="https://github.com/Crown-OS/crownos-android"
+license=('MIT OR Apache-2.0')
+makedepends=(cargo)
+options=(!lto !debug)
+
+_bundle_version=2026.11.0
+_venus_version=2026.11.0
+_venus_tarball=crownos-android-venus-$_venus_version
+source=("bundle-$_bundle_version.tar.zst::$url/releases/download/v$pkgver/bundle-$_bundle_version.tar.zst"
+        "$_venus_tarball.tar.zst::$url/releases/download/venus-$_venus_version/$_venus_tarball.tar.zst")
+noextract=("bundle-$_bundle_version.tar.zst")
+sha256sums=('SKIP'
+            '1c05b415098573de8731c21599caf19856c509db90bbf94e26d9718e4fd3b3f1')
+
+_workspace="$startdir/.."
+
+prepare() {
+  cd "$_workspace"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$_workspace"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  cargo build --release --frozen -p crownos-android-daemon -p crownos-android-cli -p crownos-android-setup
+}
+
+package_crownos-android() {
+  depends=(gcc-libs glibc waydroid lxc python-gbinder libgbinder libglibutil dnsmasq crownotify)
+  install=crownos-android.install
+
+  cd "$_workspace"
+  install -Dm755 "$srcdir"/target/release/{crown-androidd,crown-android} -t "$pkgdir/usr/bin"
+  install -Dm755 "$srcdir/target/release/crownos-android-setup" -t "$pkgdir/usr/lib/crownos-android"
+  cp -r --no-preserve=ownership packaging/rootfs/. "$pkgdir/"
+  install -Dm644 LICENSE-{MIT,APACHE} -t "$pkgdir/usr/share/licenses/$pkgname"
+
+  local bundle="$pkgdir/usr/share/crownos-android/bundle/$_bundle_version"
+  install -d "$bundle"
+  bsdtar -xf "$srcdir/bundle-$_bundle_version.tar.zst" -C "$bundle" --no-same-owner
+  [[ -f $bundle/manifest.json && -f $bundle/manifest.json.minisig ]] ||
+    { echo "bundle-$_bundle_version.tar.zst has no signed manifest.json at its root" >&2; return 1; }
+}
+
+package_crownos-android-venus() {
+  pkgdesc="Venus GPU tier for CrownOS Android apps on NVIDIA-only machines"
+  license=(MIT BSD-3-Clause)
+  depends=(crownos-android nvidia-utils glibc libdrm libepoxy mesa vulkan-icd-loader)
+  # The overlay files are Android binaries pinned by hash: never strip them.
+  options=(!strip !debug)
+
+  local overlay=/usr/share/crownos-android/venus/overlay
+  local file
+  cd "$srcdir/$_venus_tarball"
+  sha256sum --check --quiet SHA256SUMS
+  while IFS= read -r file; do
+    install -Dm644 "overlay/$file" "$pkgdir$overlay/$file"
+  done < <(find overlay -type f -printf '%P\n')
+  install -Dm755 host/virgl_test_server host/virgl_render_server host/libvirglrenderer.so.1 \
+    -t "$pkgdir/usr/lib/crownos-android/venus"
+  install -Dm644 licenses/* -t "$pkgdir/usr/share/licenses/$pkgname"
+
+  cd "$_workspace/packaging/venus"
+  install -Dm644 crownos-android-render.service -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 70-crownos-android-udmabuf.rules -t "$pkgdir/usr/lib/udev/rules.d"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+}

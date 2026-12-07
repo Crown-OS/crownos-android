@@ -1,9 +1,11 @@
 # crownos-android packaging
 
 `rootfs/` mirrors where the `crownos-android` package installs each file
-(`crownos-pkgbuilds/crownos-android/PKGBUILD` copies it as is). The Venus tier's
-files live in `venus/` and ship in `crownos-android-venus`. `check.sh` verifies
-everything here without root.
+(`PKGBUILD` copies it as is). The Venus tier's files live in `venus/` and ship
+in `crownos-android-venus`. `PKGBUILD` builds both packages from this checkout,
+as the other CrownOS components do (`pkgbuild = "packaging/PKGBUILD"` in
+crownos-iso's `components.toml`). `check.sh` verifies everything here without
+root.
 
 | File | Purpose |
 |---|---|
