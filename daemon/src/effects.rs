@@ -128,8 +128,7 @@ impl Daemon {
         };
         if let Err(error) = link.send(record) {
             log::warn!("{error}");
-            self.agent = None;
-            self.lifecycle.agent_lost(now);
+            self.lose_agent(now);
         }
     }
 

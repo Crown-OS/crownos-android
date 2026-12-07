@@ -180,8 +180,7 @@ impl Daemon {
             && let Err(error) = agent.flush()
         {
             log::warn!("{error}");
-            self.agent = None;
-            self.lifecycle.agent_lost(now);
+            self.lose_agent(now);
         }
     }
 
@@ -245,8 +244,7 @@ impl Daemon {
                 }
                 Err(error) => {
                     log::info!("{error}");
-                    self.agent = None;
-                    self.lifecycle.agent_lost(now);
+                    self.lose_agent(now);
                 }
             }
         }

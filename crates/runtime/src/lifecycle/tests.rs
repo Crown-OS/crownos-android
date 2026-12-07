@@ -785,3 +785,21 @@ fn a_new_task_waits_for_the_handover_and_a_raised_task_closes_its_splash() {
         package: "org.example".into()
     }));
 }
+
+#[test]
+fn a_reconnect_the_agent_refuses_is_tried_again_within_the_grace() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = running(&clock);
+    lifecycle.agent_lost(clock.now());
+    lifecycle.agent_connected();
+    lifecycle.agent_lost(clock.advance(Duration::from_millis(250)));
+    assert!(lifecycle.wants_agent());
+    lifecycle.tick(clock.advance(Duration::from_secs(1)));
+    lifecycle.agent_connected();
+    lifecycle.agent_record(hello(BUNDLE), clock.now());
+    lifecycle.agent_record(Record::Ready { boot_ms: 1 }, clock.now());
+    let effects = lifecycle.take_effects();
+    assert!(!stops(&effects));
+    assert_eq!(lifecycle.state(), RuntimeState::Running);
+    assert_eq!(lifecycle.persisted().failed_boots, 0);
+}
