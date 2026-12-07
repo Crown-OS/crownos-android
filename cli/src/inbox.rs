@@ -1,13 +1,16 @@
 //! Copying an APK where crown-agent may install it from.
 
-use std::fs::{self, DirBuilder};
-use std::os::unix::fs::DirBuilderExt;
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use rustix::fs::OFlags;
 
 const PRIVATE: u32 = 0o700;
+const PRIVATE_FILE: u32 = 0o600;
 const FILE_URI: &str = "file://";
 const APK_SUFFIX: &str = ".apk";
 
@@ -27,7 +30,7 @@ pub fn copy_in(apk: &str, inbox: &Path) -> Result<String> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
     let name = format!("{}-{stamp}{APK_SUFFIX}", plain_stem(source));
-    fs::copy(source, inbox.join(&name)).with_context(|| {
+    copy_new(source, &inbox.join(&name)).with_context(|| {
         format!(
             "could not copy {} into {}",
             source.display(),
@@ -35,6 +38,19 @@ pub fn copy_in(apk: &str, inbox: &Path) -> Result<String> {
         )
     })?;
     Ok(name)
+}
+
+/// Copies `source` into a new file at `target`. An existing file or a
+/// planted symlink at `target` makes the copy fail.
+fn copy_new(source: &Path, target: &Path) -> io::Result<u64> {
+    let mut input = File::open(source)?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_FILE)
+        .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+        .open(target)?;
+    io::copy(&mut input, &mut output)
 }
 
 /// The file stem with everything but letters, digits, `.`, `_` and `-`
@@ -84,6 +100,23 @@ mod tests {
         assert_eq!(fs::read_to_string(inbox.join(&name))?, "apk");
         assert_eq!(fs::metadata(&inbox)?.permissions().mode() & 0o777, PRIVATE);
         assert!(copy_in(&root.join("missing.apk").display().to_string(), &inbox).is_err());
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_planted_symlink_or_file_is_never_written_through() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("cli-inbox-planted-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let apk = root.join("notes.apk");
+        fs::write(&apk, "apk")?;
+        let victim = root.join("victim");
+        fs::write(&victim, "keep")?;
+        let planted_link = root.join("link.apk");
+        std::os::unix::fs::symlink(&victim, &planted_link)?;
+        assert!(copy_new(&apk, &planted_link).is_err());
+        assert!(copy_new(&apk, &victim).is_err());
+        assert_eq!(fs::read_to_string(&victim)?, "keep");
         fs::remove_dir_all(&root)?;
         Ok(())
     }
