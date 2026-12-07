@@ -125,7 +125,6 @@ The udev rule tags `/dev/udmabuf` `uaccess`, so the server can back CPU-mappable
      | sort -u | wc -l
    ```
 3. **Runtime.** Run `spikes/s4-venus/runtime-test.sh` inside an NVIDIA-only crownpositor session, with this package installed.
-   - The script predates the package and calls the unit `crownos-venus.service`. Substitute `crownos-android-render.service`.
    - Every check must pass: SF GLES on ANGLE/Venus, HWUI `Pipeline=Skia (Vulkan)`, the dma-buf reaching crownpositor, fences, and recovery after a render server restart.
 4. **Record.** Add a row to the table above. A failing branch at or above the minimum needs a code change in `crates/venus`: raise `MIN_DRIVER_MAJOR`, or reject the branch explicitly.
 

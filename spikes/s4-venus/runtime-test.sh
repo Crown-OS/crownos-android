@@ -2,7 +2,9 @@
 # S4 Venus tier: runtime proof (criterion V3). NOT executed by the spike.
 # Run as the desktop user inside a crownpositor session on an NVIDIA-only
 # machine (dev laptop: MUX in dGPU mode so eDP and boot_vga are on NVIDIA),
-# after root-steps.sh. Steps that need root use sudo and say so.
+# with crownos-android-venus installed: the script drives its user unit
+# crownos-android-render.service, not the crownos-venus.service of
+# root-steps.sh. Steps that need root use sudo and say so.
 #
 #   ./runtime-test.sh [vulkan-test.apk package-name]
 #
@@ -32,12 +34,12 @@ check "udmabuf usable by $USER" "rw access via the uaccess ACL" test -r /dev/udm
 
 # --- 1. Render server --------------------------------------------------------
 systemctl --user daemon-reload
-systemctl --user restart crownos-venus.service
+systemctl --user restart crownos-android-render.service
 for _ in $(seq 50); do [[ -S $sock ]] && break; sleep 0.1; done
 check "render server socket listening" "unix socket at $sock, mode srwxrwxrwx, LISTEN" \
     sh -c "ss -xl | grep -qF '$sock' && stat -c %A '$sock' | grep -qx srwxrwxrwx"
 check "render server healthy" "unit active, no 'failed to initialize venus renderer' in the journal" \
-    sh -c "systemctl --user is-active -q crownos-venus.service && ! journalctl --user -u crownos-venus.service -b --no-pager | grep -qi 'failed'"
+    sh -c "systemctl --user is-active -q crownos-android-render.service && ! journalctl --user -u crownos-android-render.service -b --no-pager | grep -qi 'failed'"
 
 # --- 2. Start Android ----------------------------------------------------------
 waydroid session start >"$log_dir/session.log" 2>&1 &
@@ -62,7 +64,7 @@ check "vtest gralloc backend active" "logcat 'vtest gralloc wrapper active (host
     grep -q "vtest gralloc wrapper active" "$log_dir/logcat-boot.txt"
 check "no gralloc failures" "no 'Unable to find or open DRM node' / 'VCMD_RESOURCE_ALLOC_GPU' errors" \
     sh -c "! grep -E 'Unable to find or open DRM node|vtest_wrapper.*(fail|error)' '$log_dir/logcat-boot.txt'"
-journalctl --user -u crownos-venus.service -b --no-pager >"$log_dir/render-server.log"
+journalctl --user -u crownos-android-render.service -b --no-pager >"$log_dir/render-server.log"
 check "host allocates on the NVIDIA GPU" "render-server log: vtest_gpu_alloc: allocating on \"NVIDIA GeForce RTX 4050 ...\"" \
     grep -q 'vtest_gpu_alloc: allocating on "NVIDIA' "$log_dir/render-server.log"
 
@@ -108,10 +110,10 @@ android logcat -d >"$log_dir/logcat-final.txt"
 check "no fence timeouts" "no 'fence timeout' / 'waitForever' / 'sync_wait' warnings" \
     sh -c "! grep -iE 'fence.*time(d)? ?out|sync_wait.*fail|waitForever' '$log_dir/logcat-final.txt'"
 check "timeline fence path engaged" "render-server log has no 'timeline' fallback warnings (VTEST_NO_TIMELINE unset)" \
-    sh -c "! journalctl --user -u crownos-venus.service -b --no-pager | grep -qi 'timeline.*fall'"
+    sh -c "! journalctl --user -u crownos-android-render.service -b --no-pager | grep -qi 'timeline.*fall'"
 
 # --- 9. Recovery: render server restart -------------------------------------------
-systemctl --user restart crownos-venus.service
+systemctl --user restart crownos-android-render.service
 sleep 15
 check "Android recovers after render-server restart" "SurfaceFlinger restarted by init, boot_completed still 1, Settings redraws" \
     sh -c "[ \"\$(sudo waydroid shell -- getprop init.svc.surfaceflinger | tr -d '\r')\" = running ]"
