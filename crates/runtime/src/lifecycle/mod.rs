@@ -257,13 +257,21 @@ impl Lifecycle {
         }
     }
 
+    /// Stops Android. Work queued while it was already stopping is
+    /// refused, so it does not boot Android again.
     pub fn stop(&mut self, reason: StopReason) {
-        if !matches!(self.phase, Phase::Booting(_) | Phase::Running(_)) {
-            return;
+        match &mut self.phase {
+            Phase::Booting(_) | Phase::Running(_) => {
+                log::info!("stopping Android: {reason:?}");
+                self.fail_errands("Android was stopped");
+                self.begin_stop(AfterStop::Rest);
+            }
+            Phase::Stopping(after) => {
+                *after = AfterStop::Rest;
+                self.fail_errands("Android was stopped");
+            }
+            Phase::Stopped | Phase::Refused { .. } => {}
         }
-        log::info!("stopping Android: {reason:?}");
-        self.fail_errands("Android was stopped");
-        self.begin_stop(AfterStop::Rest);
     }
 
     /// The host worker started the container and the session unit.

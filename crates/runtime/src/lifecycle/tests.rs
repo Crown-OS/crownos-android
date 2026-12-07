@@ -634,3 +634,23 @@ fn task_records_after_a_stop_do_not_reach_the_next_boot() {
     );
     assert_eq!(lifecycle.windows(), 0);
 }
+
+#[test]
+fn a_stop_while_stopping_refuses_the_queued_launches() {
+    let clock = FakeClock::new();
+    let mut lifecycle = running(&clock);
+    lifecycle.stop(StopReason::User);
+    assert_eq!(
+        lifecycle.submit(launch(), clock.now()),
+        LaunchOutcome::Starting
+    );
+    lifecycle.take_effects();
+    lifecycle.stop(StopReason::User);
+    assert!(lifecycle.take_effects().iter().any(|effect| matches!(
+        effect,
+        Effect::FailSplash { package, .. } if package == PACKAGE
+    )));
+    lifecycle.stopped(clock.now());
+    assert!(!starts(&lifecycle.take_effects()));
+    assert_eq!(lifecycle.state(), RuntimeState::Stopped);
+}
