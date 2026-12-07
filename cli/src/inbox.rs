@@ -40,6 +40,17 @@ pub fn copy_in(apk: &str, inbox: &Path) -> Result<String> {
     Ok(name)
 }
 
+/// Removes the copy of an APK that the daemon never took, and says so when
+/// that fails.
+pub fn discard(inbox: &Path, name: &str) {
+    match fs::remove_file(inbox.join(name)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            eprintln!("crown-android: could not remove {name} from the inbox: {error}");
+        }
+        _ => {}
+    }
+}
+
 /// Copies `source` into a new file at `target`. An existing file or a
 /// planted symlink at `target` makes the copy fail.
 fn copy_new(source: &Path, target: &Path) -> io::Result<u64> {
@@ -100,6 +111,9 @@ mod tests {
         assert_eq!(fs::read_to_string(inbox.join(&name))?, "apk");
         assert_eq!(fs::metadata(&inbox)?.permissions().mode() & 0o777, PRIVATE);
         assert!(copy_in(&root.join("missing.apk").display().to_string(), &inbox).is_err());
+        discard(&inbox, &name);
+        assert!(!inbox.join(&name).exists());
+        discard(&inbox, &name);
         fs::remove_dir_all(&root)?;
         Ok(())
     }
