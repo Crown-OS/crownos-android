@@ -18,7 +18,8 @@ use wayland_client::{ConnectError, Connection, DispatchError, EventQueue};
 pub use security_context::SecurityContext;
 
 use crate::color::Tone;
-use crate::{LogicalSize, PhysicalSize, Scale, icon, launch_size};
+use crate::geometry::PreferredScale;
+use crate::{LogicalSize, PhysicalSize, icon, launch_size};
 use clipboard::Selection;
 use globals::Globals;
 use window::{Content, SplashWindow, WindowId};
@@ -74,7 +75,7 @@ pub struct ClientState {
     primary_output: Option<WlOutput>,
     output_size: Option<LogicalSize>,
     /// The last preferred scale any surface or output reported.
-    scale: Scale,
+    scale: PreferredScale,
     closed: Vec<String>,
     selection: Option<Selection>,
 }
@@ -94,7 +95,7 @@ impl Splashes {
             next_window: 0,
             primary_output,
             output_size: None,
-            scale: Scale::ONE,
+            scale: PreferredScale::default(),
             closed: Vec::new(),
             selection: None,
         };
@@ -117,7 +118,7 @@ impl Splashes {
             title: request.title.to_owned(),
             icon: request.icon.and_then(icon::load),
             size: launch_size(self.state.output_size),
-            scale: self.state.scale,
+            scale: self.state.scale.get(),
         };
         let window = SplashWindow::open(
             &self.state.globals,
@@ -185,7 +186,7 @@ impl Splashes {
 
     /// The size of a launched app's window in Android pixels.
     pub fn launch_pixels(&self) -> PhysicalSize {
-        launch_size(self.state.output_size).to_physical(self.state.scale)
+        launch_size(self.state.output_size).to_physical(self.state.scale.get())
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
