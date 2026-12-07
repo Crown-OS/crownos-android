@@ -65,7 +65,7 @@ impl Lifecycle {
     fn hello(&mut self, wire: u32, bundle: &str) {
         let handshaking = match &self.phase {
             Phase::Booting(boot) => boot.stage == BootStage::Handshake,
-            Phase::Running(run) => run.link == Link::Handshake,
+            Phase::Running(run) => matches!(run.link, Link::Handshake { .. }),
             _ => false,
         };
         if !handshaking {
@@ -92,7 +92,9 @@ impl Lifecycle {
         match &mut self.phase {
             Phase::Booting(boot) => boot.stage = BootStage::Ready,
             Phase::Running(run) => {
-                run.link = Link::AwaitReady;
+                if let Link::Handshake { lost_since } = run.link {
+                    run.link = Link::AwaitReady { lost_since };
+                }
                 self.effects.push(Effect::SendAgent(Record::ListTasks));
             }
             _ => {}
@@ -120,7 +122,7 @@ impl Lifecycle {
                 }
                 self.effects.push(Effect::StatusChanged);
             }
-            Phase::Running(run) if run.link == Link::AwaitReady => {
+            Phase::Running(run) if matches!(run.link, Link::AwaitReady { .. }) => {
                 if let Phase::Running(run) = &mut self.phase {
                     run.link = Link::Up;
                 }

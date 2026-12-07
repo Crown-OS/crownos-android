@@ -153,10 +153,10 @@ impl Lifecycle {
         match &self.phase {
             Phase::Booting(boot) => Some(boot.deadline),
             Phase::Running(run) => {
-                let lost = match run.link {
-                    Link::Lost { since } => Some(since + AGENT_RECONNECT_GRACE),
-                    Link::Up | Link::Handshake | Link::AwaitReady => None,
-                };
+                let lost = run
+                    .link
+                    .lost_since()
+                    .map(|since| since + AGENT_RECONNECT_GRACE);
                 let gsf = run.gsf_wait.map(|wait| wait.next_query.min(wait.until));
                 let idle = (run.link == Link::Up)
                     .then(|| self.idle.next_wakeup())
@@ -314,8 +314,11 @@ impl Lifecycle {
             Phase::Booting(boot) if boot.stage == BootStage::Agent => {
                 boot.stage = BootStage::Handshake;
             }
-            Phase::Running(run) if matches!(run.link, Link::Lost { .. }) => {
-                run.link = Link::Handshake;
+            Phase::Running(run) => {
+                let Link::Lost { since } = run.link else {
+                    return;
+                };
+                run.link = Link::Handshake { lost_since: since };
             }
             _ => return,
         }
@@ -338,7 +341,9 @@ impl Lifecycle {
             }
             Phase::Running(run) if !matches!(run.link, Link::Lost { .. }) => {
                 log::warn!("lost the agent connection");
-                run.link = Link::Lost { since: now };
+                run.link = Link::Lost {
+                    since: run.link.lost_since().unwrap_or(now),
+                };
             }
             _ => {}
         }
@@ -364,7 +369,7 @@ impl Lifecycle {
                 self.trigger_safe_mode("Android did not finish starting within two minutes.");
             }
             Phase::Running(run) => {
-                if let Link::Lost { since } = run.link {
+                if let Some(since) = run.link.lost_since() {
                     if now >= since + AGENT_RECONNECT_GRACE {
                         self.report(Milestone::BootFailed {
                             reason: "Android stopped responding.".into(),
@@ -372,9 +377,6 @@ impl Lifecycle {
                         self.fail_errands("Android stopped responding.");
                         self.begin_stop(AfterStop::Rest);
                     }
-                    return;
-                }
-                if run.link != Link::Up {
                     return;
                 }
                 self.poll_gsf_wait(now);

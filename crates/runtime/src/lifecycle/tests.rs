@@ -500,6 +500,23 @@ fn an_agent_that_stays_away_stops_android() {
 }
 
 #[test]
+fn an_agent_that_reconnects_but_never_repeats_ready_stops_android() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = running(&clock);
+    let lost = clock.now();
+    lifecycle.agent_lost(lost);
+    let now = clock.advance(Duration::from_secs(20));
+    lifecycle.agent_connected();
+    lifecycle.agent_record(hello(BUNDLE), now);
+    lifecycle.take_effects();
+    assert_eq!(lifecycle.next_wakeup(), Some(lost + AGENT_RECONNECT_GRACE));
+    lifecycle.agent_lost(clock.advance(Duration::from_secs(5)));
+    lifecycle.agent_connected();
+    lifecycle.tick(clock.advance(Duration::from_secs(5)));
+    assert!(stops(&lifecycle.take_effects()));
+}
+
+#[test]
 fn a_failed_launch_closes_its_splash_with_the_reason() {
     let clock = FakeClock::new();
     let mut lifecycle = running(&clock);
