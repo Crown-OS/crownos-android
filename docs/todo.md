@@ -77,4 +77,5 @@ Ground rules for every agent:
 ## Wave 5: review
 - [~] Code review (Rust and Java; C++ and repo diffs) and cross-component consistency review
 - [~] Security review
+- [~] Review fixes, agent and setup lane (branch `fix/android-agent-setup`): S-M1, X-H1, R3-H2, S-L2 (agent side), S-L3, S-L4, X-H2, R3-M7, R3-L11, R3-L12 and R3-L17 (CLI part) fixed, plus three integration items. See `review-findings.md`.
 - [ ] Release checklist

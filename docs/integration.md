@@ -16,7 +16,7 @@ Still open:
 - **Lockfiles.** Refresh the Cargo.lock files of the existing repos after the merges. Review the installer's lock refresh commit `2991783`, which may reflect the user's uncommitted crownui working copy.
 - **Handlers.** Optionally make `crown-android-handler.desktop` (APK) and `crown-android-market-handler.desktop` (market links) the defaults in the ISO's `mimeapps.list`.
 - **Venus release asset.** Upload `~/.cache/crownos-android/venus/dist/crownos-android-venus-2026.11.0.tar.zst` as release `venus-2026.11.0` on Crown-OS/crownos-android. The PKGBUILD pins its sha256 and commit `fce7d14`.
-- **Spike script.** `spikes/s4-venus/runtime-test.sh` still names the unit `crownos-venus.service`; use `crownos-android-render.service` when running it.
+- **Spike script.** Done in `60d1835`: `spikes/s4-venus/runtime-test.sh` uses `crownos-android-render.service`.
 
 ## User, when merging into their own repos
 - crownpositor: `clippy -D warnings` fails on 93 warnings that already exist on `main` (none on lines the compositor lane changed; five of the files carry uncommitted user edits). Decide whether to clean them up before or after merging `android/compositor`.
@@ -28,10 +28,10 @@ Still open:
 
 - crownos-process-monitor's `docs/conventions.md` says "Never commit"; the bench lane committed `2f30c94` on its own branch `android/bench` only, per the lane rules.
 
-- Stage enum docs in `crates/setup-state` list WaitingForNetwork before Probing; setup reports Probing first. Reorder the doc at merge (no wire change: stages are names).
+- Stage enum docs in `crates/setup-state` list WaitingForNetwork before Probing; setup reports Probing first. Done in `494b518`: the doc gives the real order. The variants keep their order, because postcard sends a stage by its index in `SetupProgress`, so a reorder would change the wire.
 
 ## Measurement gaps (bench reports "not measured")
-- Setup duration: `setup.json` carries no timestamps. Either add `updated_unix_ms` to `SetupStatus` (contract 5, appended field) or let the bench time stage changes itself.
+- Setup duration: `setup.json` carries no timestamps. `updated_unix_ms` is now appended to `SetupStatus` (contract 5), and `setup_state::store` sets it on each write (`474d9a1`). The bench can read it next.
 - Frames, resize and raise latency: need Perfetto inside Android, tracing spans in crownpositor and wp_presentation instrumentation in the HWC.
 
 ## Release
