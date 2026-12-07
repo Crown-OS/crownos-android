@@ -24,6 +24,15 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// Whether a pkexec caller may run this command. Settings needs only
+    /// `remove` and `enable`; the others write as root or run outside the
+    /// setup unit's sandbox.
+    pub fn is_allowed_through_pkexec(&self) -> bool {
+        matches!(self, Command::Remove(_) | Command::Enable)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{0}\n{USAGE}")]
 pub struct UsageError(String);
@@ -107,6 +116,21 @@ mod tests {
                 pins: "pins.json".into(),
             }
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pkexec_callers_may_only_remove_and_enable() -> Result<(), UsageError> {
+        for words in ["remove", "remove --wipe-data", "enable"] {
+            assert!(parse_words(words)?.is_allowed_through_pkexec(), "{words}");
+        }
+        for words in [
+            "run",
+            "prepare-container",
+            "make-manifest --version 1 --root /b --pins p",
+        ] {
+            assert!(!parse_words(words)?.is_allowed_through_pkexec(), "{words}");
+        }
         Ok(())
     }
 
