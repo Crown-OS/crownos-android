@@ -377,6 +377,7 @@ fn remove_undoes_setup_and_wipes_user_data_on_request() -> anyhow::Result<()> {
         "root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/fish\nmallory:x:1001:1001::/home/mallory:/bin/sh\n",
     )?;
 
+    let calls_before_remove = host.calls().len();
     remove::remove(&machine.paths, &host, UserData::Wipe)?;
 
     for gone in [
@@ -399,6 +400,11 @@ fn remove_undoes_setup_and_wipes_user_data_on_request() -> anyhow::Result<()> {
         "a symlinked ~/.local is never followed"
     );
     let calls = host.calls();
+    assert_eq!(
+        calls.get(calls_before_remove).map(String::as_str),
+        Some("systemctl stop crownos-android-setup.service"),
+        "a running setup stops before anything is removed"
+    );
     assert!(calls.contains(&"systemctl stop waydroid-container.service".to_owned()));
     assert!(calls.contains(&"systemctl disable crownos-android-setup.service".to_owned()));
     Ok(())
