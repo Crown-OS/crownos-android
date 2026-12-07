@@ -11,9 +11,22 @@ const GSF_WAIT: Duration = Duration::from_secs(60);
 const GSF_QUERY_INTERVAL: Duration = Duration::from_secs(10);
 
 impl Lifecycle {
-    /// One record from the agent.
+    /// One record from the agent. Once Android is stopping, only the
+    /// answers that the user waits for still count: a task or keep-alive
+    /// record that arrives in the same batch as the stop must not change
+    /// the state of the next boot.
     pub fn agent_record(&mut self, record: Record, now: Instant) {
+        let live = matches!(self.phase, Phase::Booting(_) | Phase::Running(_));
         match record {
+            Record::LaunchFailed { package, reason } => {
+                self.effects.push(Effect::FailSplash { package, reason });
+            }
+            Record::InstallResult { path, ok, message } => {
+                self.report(Milestone::InstallFinished { path, ok, message });
+            }
+            other if !live => {
+                log::debug!("ignoring agent record {:#06x} after the stop", other.kind());
+            }
             Record::Hello { wire, bundle } => self.hello(wire, &bundle),
             Record::Ready { boot_ms } => self.ready(boot_ms, now),
             Record::TaskOpened { task, package } => {
@@ -41,12 +54,6 @@ impl Lifecycle {
                 }
             }
             Record::GsfId { id } => self.gsf_id(id),
-            Record::LaunchFailed { package, reason } => {
-                self.effects.push(Effect::FailSplash { package, reason });
-            }
-            Record::InstallResult { path, ok, message } => {
-                self.report(Milestone::InstallFinished { path, ok, message });
-            }
             other => log::warn!("ignoring agent record {:#06x}", other.kind()),
         }
     }

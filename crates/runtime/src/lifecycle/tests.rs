@@ -619,3 +619,18 @@ fn a_running_android_is_adopted_without_starting_a_session() {
     lifecycle.agent_record(Record::Ready { boot_ms: 1 }, clock.now());
     assert_eq!(lifecycle.state(), RuntimeState::Running);
 }
+
+#[test]
+fn task_records_after_a_stop_do_not_reach_the_next_boot() {
+    let clock = FakeClock::new();
+    let mut lifecycle = running(&clock);
+    lifecycle.stop(StopReason::User);
+    lifecycle.agent_record(
+        Record::TaskOpened {
+            task: 9,
+            package: PACKAGE.into(),
+        },
+        clock.now(),
+    );
+    assert_eq!(lifecycle.windows(), 0);
+}
