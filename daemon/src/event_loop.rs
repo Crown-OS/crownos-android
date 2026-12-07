@@ -278,7 +278,10 @@ impl Daemon {
                     self.agent = Some(link);
                     self.lifecycle.agent_connected();
                 }
-                Err(_) => self.next_agent_attempt = now + AGENT_RETRY,
+                Err(error) => {
+                    log::debug!("no agent yet: {error}");
+                    self.next_agent_attempt = now + AGENT_RETRY;
+                }
             }
         }
     }

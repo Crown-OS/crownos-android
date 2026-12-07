@@ -245,3 +245,16 @@ fn records_sent_just_before_a_close_are_not_lost() {
     assert_eq!(link.receive().expect("the last record"), vec![closed]);
     assert!(matches!(link.receive(), Err(AgentError::Closed)));
 }
+
+#[test]
+fn an_agent_socket_not_served_by_root_is_refused() {
+    if rustix::process::getuid().is_root() {
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("fake-agent-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
+    let refused = AgentLink::connect(&path).err().map(|error| error.kind());
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(refused, Some(std::io::ErrorKind::PermissionDenied));
+}
