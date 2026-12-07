@@ -20,8 +20,8 @@ const UNCERTIFIED_DEVICE_PAGE: &str = "https://www.google.com/android/uncertifie
 impl Daemon {
     pub fn handle_user_action(&mut self, action: UserAction, now: Instant) {
         let (id, action) = match action {
-            UserAction::Closed { id } => {
-                self.notifications.forget(id);
+            UserAction::Closed { id, reason } => {
+                self.notifications.closed(id, reason);
                 return;
             }
             UserAction::Invoked { id, action } => (id, action),

@@ -180,20 +180,34 @@ impl Daemon {
             && let Err(error) = agent.flush()
         {
             log::warn!("{error}");
-            self.agent = None;
-            self.lifecycle.agent_lost(now);
+            self.lose_agent(now);
         }
     }
 
     pub fn handle_notice(&mut self, server: &mut Server, notice: Notice, now: Instant) {
         match notice {
-            Notice::SessionStarted(Ok(())) => self.lifecycle.session_started(),
-            Notice::SessionStarted(Err(failure)) => self.lifecycle.session_failed(failure),
+            Notice::SessionStarted(Ok(())) => self.lifecycle.session_started(now),
+            Notice::SessionStarted(Err(failure)) => self.lifecycle.session_failed(failure, now),
             Notice::SessionStopped => {
                 self.session = None;
                 self.lifecycle.stopped(now);
                 for reply in self.pending_stops.drain(..) {
                     let _ = reply.send(server, Ok(&()));
+                }
+            }
+            Notice::SafeModeSet { enabled, verified } => {
+                self.lifecycle.safe_mode_set(enabled, verified);
+            }
+            Notice::AppLaunched { package, result } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    match result {
+                        Ok(()) => splashes.window_expected(&package, now),
+                        Err(reason) => {
+                            if let Err(error) = splashes.fail(&package, &reason, now) {
+                                log::warn!("could not show why {package} failed: {error}");
+                            }
+                        }
+                    }
                 }
             }
             Notice::Sleep(sleeping) => self.lifecycle.prepare_for_sleep(sleeping),
@@ -205,8 +219,8 @@ impl Daemon {
             Notice::NotificationAction { id, action } => {
                 self.handle_user_action(UserAction::Invoked { id, action }, now);
             }
-            Notice::NotificationClosed { id } => {
-                self.handle_user_action(UserAction::Closed { id }, now)
+            Notice::NotificationClosed { id, reason } => {
+                self.handle_user_action(UserAction::Closed { id, reason }, now)
             }
         }
     }
@@ -242,8 +256,7 @@ impl Daemon {
                 }
                 Err(error) => {
                     log::info!("{error}");
-                    self.agent = None;
-                    self.lifecycle.agent_lost(now);
+                    self.lose_agent(now);
                 }
             }
         }
@@ -278,7 +291,10 @@ impl Daemon {
                     self.agent = Some(link);
                     self.lifecycle.agent_connected();
                 }
-                Err(_) => self.next_agent_attempt = now + AGENT_RETRY,
+                Err(error) => {
+                    log::debug!("no agent yet: {error}");
+                    self.next_agent_attempt = now + AGENT_RETRY;
+                }
             }
         }
     }

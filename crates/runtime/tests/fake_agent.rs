@@ -150,8 +150,14 @@ impl Daemon {
             let mut fds = [PollFd::new(&self.link, PollFlags::IN)];
             let timeout = Timespec::try_from(Duration::from_millis(100)).expect("timeout");
             rustix::event::poll(&mut fds, Some(&timeout)).expect("poll");
-            for record in self.link.receive().expect("receive") {
-                self.lifecycle.agent_record(record, Instant::now());
+            match self.link.receive() {
+                Ok(records) => {
+                    for record in records {
+                        self.lifecycle.agent_record(record, Instant::now());
+                    }
+                }
+                Err(AgentError::Closed) => self.lifecycle.agent_lost(Instant::now()),
+                Err(error) => panic!("receive: {error}"),
             }
             self.apply_effects();
         }
@@ -169,7 +175,7 @@ fn boot_through_the_agent(trickle: bool) -> (Daemon, JoinHandle<Vec<Record>>) {
         },
         Instant::now(),
     );
-    daemon.lifecycle.session_started();
+    daemon.lifecycle.session_started(Instant::now());
     daemon.lifecycle.agent_connected();
     daemon.run_until(|lifecycle| lifecycle.windows() == 1);
     (daemon, agent)
@@ -180,7 +186,9 @@ fn a_cold_launch_reaches_the_agent_after_the_handshake() {
     let (mut daemon, agent) = boot_through_the_agent(false);
     assert_eq!(daemon.lifecycle.state(), RuntimeState::Running);
     assert!(daemon.lifecycle.has_task(PACKAGE));
-    daemon.lifecycle.stop(android_protocol::StopReason::User);
+    daemon
+        .lifecycle
+        .stop(android_protocol::StopReason::User, Instant::now());
     daemon.apply_effects();
     let seen = agent.join().expect("agent thread");
     assert_eq!(
@@ -197,6 +205,25 @@ fn a_cold_launch_reaches_the_agent_after_the_handshake() {
         token: "xdg-token".into(),
     }));
     assert_eq!(seen.last(), Some(&Record::Shutdown));
+}
+
+#[test]
+fn the_session_stops_once_the_agent_closes_after_shutdown() {
+    let (mut daemon, agent) = boot_through_the_agent(false);
+    daemon
+        .lifecycle
+        .stop(android_protocol::StopReason::User, Instant::now());
+    daemon.apply_effects();
+    let stops_session = |effects: &[Effect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::StopSession { .. }))
+    };
+    assert!(!stops_session(&daemon.effects));
+    agent.join().expect("agent thread");
+    let stopping = daemon.effects.len();
+    daemon.run_until(|lifecycle| lifecycle.next_wakeup().is_none());
+    assert!(stops_session(&daemon.effects[stopping..]));
 }
 
 #[test]
@@ -231,4 +258,30 @@ fn a_malformed_record_ends_the_link() {
     drop(theirs);
     std::thread::sleep(Duration::from_millis(20));
     assert!(matches!(link.receive(), Err(AgentError::Closed)));
+}
+
+#[test]
+fn records_sent_just_before_a_close_are_not_lost() {
+    let (ours, mut theirs) = UnixStream::pair().expect("socket pair");
+    let mut link = AgentLink::from_stream(ours).expect("non-blocking stream");
+    let closed = Record::TaskClosed { task: 41 };
+    theirs
+        .write_all(&agent_wire::encode(&closed).expect("encode"))
+        .expect("write");
+    drop(theirs);
+    assert_eq!(link.receive().expect("the last record"), vec![closed]);
+    assert!(matches!(link.receive(), Err(AgentError::Closed)));
+}
+
+#[test]
+fn an_agent_socket_not_served_by_root_is_refused() {
+    if rustix::process::getuid().is_root() {
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("fake-agent-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
+    let refused = AgentLink::connect(&path).err().map(|error| error.kind());
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(refused, Some(std::io::ErrorKind::PermissionDenied));
 }

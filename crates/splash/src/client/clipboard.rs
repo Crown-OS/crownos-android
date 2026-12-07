@@ -55,7 +55,6 @@ impl Splashes {
         }) {
             previous.destroy();
         }
-        self.connection.flush()?;
-        Ok(())
+        self.send_requests()
     }
 }

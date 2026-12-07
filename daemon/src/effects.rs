@@ -16,6 +16,8 @@ use crate::util::uuid;
 
 /// The Android intent behind `crown-android settings`.
 const APP_DETAILS: &str = "android.settings.APPLICATION_DETAILS_SETTINGS";
+/// The Android intent that opens a link.
+const VIEW: &str = "android.intent.action.VIEW";
 
 impl Daemon {
     /// Applies the lifecycle's effects until it has none left; applying one
@@ -43,15 +45,28 @@ impl Daemon {
                     log::warn!("could not show why {package} failed: {error}");
                 }
             }
+            Effect::CloseSplash { package } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    splashes.close(&package);
+                }
+            }
+            Effect::ExpectWindow { package } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    splashes.window_expected(&package, now);
+                }
+            }
             Effect::StartSession { venus } => match self.prepare_session(now) {
                 Ok(()) => self.host.submit(Job::StartSession { venus }),
-                Err(reason) => self.lifecycle.session_failed(BootFailure::Host(reason)),
+                Err(reason) => self
+                    .lifecycle
+                    .session_failed(BootFailure::Host(reason), now),
             },
             Effect::StopSession { venus } => self.host.submit(Job::StopSession { venus }),
             Effect::AbandonSession => self.session = None,
             Effect::SendAgent(record) => self.send_agent(&record, now),
             Effect::DropAgent => self.agent = None,
             Effect::Perform(errand) => self.perform(errand, now),
+            Effect::PerformThroughWaydroid(errand) => self.perform_through_waydroid(errand),
             Effect::SetSafeMode(enabled) => self.host.submit(Job::SetSafeMode(enabled)),
             Effect::Freeze => self.host.submit(Job::Freeze),
             Effect::Thaw { venus } => self.host.submit(Job::Thaw { venus }),
@@ -116,8 +131,7 @@ impl Daemon {
         };
         if let Err(error) = link.send(record) {
             log::warn!("{error}");
-            self.agent = None;
-            self.lifecycle.agent_lost(now);
+            self.lose_agent(now);
         }
     }
 
@@ -138,14 +152,24 @@ impl Daemon {
             Errand::OpenUri { uri } => Record::OpenUri { uri },
             Errand::Install { guest_path } => Record::InstallPackage { path: guest_path },
             Errand::AppSettings { package } => {
-                self.host.submit(Job::LaunchIntent {
-                    action: APP_DETAILS,
-                    uri: format!("package:{package}"),
-                });
+                self.host.submit(app_settings(&package));
                 return;
             }
         };
         self.send_agent(&record, now);
+    }
+
+    fn perform_through_waydroid(&mut self, errand: Errand) {
+        let job = match errand {
+            Errand::Launch { package, .. } => Job::LaunchApp { package },
+            Errand::OpenUri { uri } => Job::LaunchIntent { action: VIEW, uri },
+            Errand::AppSettings { package } => app_settings(&package),
+            Errand::Install { guest_path } => {
+                log::warn!("{guest_path} needs the agent to install");
+                return;
+            }
+        };
+        self.host.submit(job);
     }
 
     fn report(&mut self, server: &mut Server, milestone: Milestone) {
@@ -179,5 +203,12 @@ impl Daemon {
             }
             Milestone::GsfId { id } => self.gsf_queries.answer_all(server, Some(&id)),
         }
+    }
+}
+
+fn app_settings(package: &str) -> Job {
+    Job::LaunchIntent {
+        action: APP_DETAILS,
+        uri: format!("package:{package}"),
     }
 }

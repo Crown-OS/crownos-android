@@ -67,13 +67,18 @@ pub fn measure(
     })
 }
 
+/// The memory budget grows with each open app, so a number without the
+/// window count cannot be judged against it.
+const WINDOWS_UNKNOWN: &str = "the number of Android windows is unknown";
+
 impl Report for ContainerMemory {
     fn report(&self, step: &str, findings: &mut Findings) {
-        match self.payload.current {
-            Some(bytes) => {
-                findings.metric_with_apps(ANDROID, mib_from_bytes(bytes), self.android_apps)
+        match (self.payload.current, self.android_apps) {
+            (Some(bytes), Some(apps)) => {
+                findings.metric_with_apps(ANDROID, mib_from_bytes(bytes), Some(apps))
             }
-            None => findings.fail(step, "memory.current of the payload cgroup is unreadable"),
+            (Some(_), None) => findings.skip(ANDROID, WINDOWS_UNKNOWN),
+            (None, _) => findings.fail(step, "memory.current of the payload cgroup is unreadable"),
         }
     }
 }
@@ -118,6 +123,14 @@ mod tests {
             Some((1200.0, Some(2)))
         );
         assert!(measure(&host, &ContainerCgroups::default(), None).is_err());
+
+        let mut findings = Findings::default();
+        measure(&host, &ContainerCgroups::running(&host), None)?.report("memory", &mut findings);
+        assert!(!findings.metrics.contains_key(ANDROID.name));
+        assert_eq!(
+            findings.skipped.get(ANDROID.name).map(String::as_str),
+            Some(WINDOWS_UNKNOWN)
+        );
         Ok(())
     }
 }

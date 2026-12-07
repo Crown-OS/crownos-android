@@ -24,6 +24,10 @@ const BUS: (&str, &str, &str) = (
     "org.freedesktop.DBus",
 );
 const WAYDROID: &str = "waydroid";
+const ACTIVE_APPS: &str = "waydroid.active_apps";
+/// Contract 11: any value other than `Waydroid` or `none` selects the
+/// multi-window mode of the HWC.
+const APP_WINDOWS: &str = "crownos";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Whether the container manager is on the system bus.
@@ -54,12 +58,40 @@ pub fn stop_session(session: &Connection) -> Result<(), HostError> {
     call(session, SESSION, "Stop", &())
 }
 
-/// Sets an Android property through the running session.
+/// Sets an Android property through the running session and reads it
+/// back. `waydroid prop set` exits 0 even when it cannot reach Android,
+/// so only the read shows that the value arrived.
 pub fn set_prop(key: &str, value: &str) -> Result<(), HostError> {
-    command::run(WAYDROID, &["prop", "set", key, value], COMMAND_TIMEOUT)
+    command::run(WAYDROID, &["prop", "set", key, value], COMMAND_TIMEOUT)?;
+    let found = get_prop(key)?;
+    if found == value {
+        Ok(())
+    } else {
+        Err(HostError::Unverified {
+            key: key.to_owned(),
+            expected: value.to_owned(),
+            found,
+        })
+    }
 }
 
-/// Starts an Android intent through the running session.
+/// An Android property, empty when Android does not answer.
+pub fn get_prop(key: &str) -> Result<String, HostError> {
+    let printed = command::output(WAYDROID, &["prop", "get", key], COMMAND_TIMEOUT)?;
+    Ok(printed.trim().to_owned())
+}
+
+/// Opens `package` through the running session. Waydroid waits for
+/// Android to answer, up to the command timeout.
+pub fn launch_app(package: &str) -> Result<(), HostError> {
+    command::run(WAYDROID, &["app", "launch", package], COMMAND_TIMEOUT)
+}
+
+/// Starts an Android intent through the running session. `waydroid app
+/// intent` sets `waydroid.active_apps` to the full Android screen, so it is
+/// set back to the value the agent sets at boot, which keeps each app in a
+/// window of its own.
 pub fn launch_intent(action: &str, uri: &str) -> Result<(), HostError> {
-    command::run(WAYDROID, &["app", "intent", action, uri], COMMAND_TIMEOUT)
+    command::run(WAYDROID, &["app", "intent", action, uri], COMMAND_TIMEOUT)?;
+    set_prop(ACTIVE_APPS, APP_WINDOWS)
 }

@@ -162,6 +162,15 @@ impl Daemon {
         self.last_status = Some(status);
     }
 
+    /// Drops a broken agent link. The next attempt waits [`AGENT_RETRY`]:
+    /// the agent closes a new connection while it still holds the old one,
+    /// and an immediate retry would spin until it lets go.
+    pub fn lose_agent(&mut self, now: Instant) {
+        self.agent = None;
+        self.next_agent_attempt = now + AGENT_RETRY;
+        self.lifecycle.agent_lost(now);
+    }
+
     /// Whether Android runs with its agent connected.
     pub fn agent_up(&self) -> bool {
         self.agent.is_some()

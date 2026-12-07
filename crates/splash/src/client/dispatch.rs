@@ -125,7 +125,7 @@ impl Dispatch<WpFractionalScaleV1, WindowId> for ClientState {
             return;
         };
         let scale = Scale::from_120ths(scale);
-        state.scale = scale;
+        state.scale.set_fractional(scale);
         let globals = &state.globals;
         let Some(window) = state.windows.iter_mut().find(|window| window.id == *id) else {
             return;
@@ -147,7 +147,7 @@ impl Dispatch<WlOutput, ()> for ClientState {
         if let wl_output::Event::Scale { factor } = event
             && state.primary_output.as_ref() == Some(output)
         {
-            state.scale = Scale::from_integer(factor);
+            state.scale.set_output(Scale::from_integer(factor));
         }
     }
 }

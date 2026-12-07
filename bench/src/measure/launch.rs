@@ -53,8 +53,9 @@ pub struct LaunchTimes {
 }
 
 /// Follows the toplevels of one app_id after a launch. The first to be listed
-/// is the splash and the next the app's window; a lone toplevel that never
-/// closes was the window, shown without a splash.
+/// is the splash and the next the app's window. A lone toplevel when the
+/// launch times out is a splash whose app never showed, so the first frame
+/// is not measured.
 #[derive(Debug)]
 pub struct LaunchWatch<'a> {
     app_id: &'a str,
@@ -105,9 +106,7 @@ impl<'a> LaunchWatch<'a> {
     /// `(splash, first frame)`, each after the launch call.
     pub fn times(&self) -> (Option<Duration>, Option<Duration>) {
         match (self.splash, self.window) {
-            (Some((_, splash)), Some(window)) => (Some(splash), Some(window)),
-            (Some((_, splash)), None) if self.splash_closed => (Some(splash), None),
-            (Some((_, lone)), None) => (None, Some(lone)),
+            (Some((_, splash)), window) => (Some(splash), window),
             (None, _) => (None, None),
         }
     }
@@ -333,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_toplevel_is_the_window() {
+    fn a_lone_splash_at_the_timeout_measures_no_first_frame() {
         let started = Instant::now();
         let mut watch = LaunchWatch::new(APP_ID, started);
         watch.observe(&identified(
@@ -342,7 +341,7 @@ mod tests {
             started + Duration::from_millis(1_200),
         ));
         assert!(!watch.finished());
-        assert_eq!(watch.times(), (None, Some(Duration::from_millis(1_200))));
+        assert_eq!(watch.times(), (Some(Duration::from_millis(1_200)), None));
     }
 
     #[test]

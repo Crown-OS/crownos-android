@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use crate::package::file_of_package;
 use crate::util::atomic;
+
+const NO_DISPLAY: &str = "NoDisplay";
 use crate::{DesktopEntry, HANDLERS, MAIN_GROUP, MIRROR_MARKER, mirror_entry, package_of_file};
 
 /// What one [`sync`] changed.
@@ -28,15 +30,21 @@ pub fn sync(source_dir: &Path, target_dir: &Path) -> io::Result<SyncReport> {
     let mut report = SyncReport::default();
     let sources = package_files(source_dir)?;
     for (package, path) in &sources {
+        let target = target_dir.join(file_of_package(package));
+        let previous = fs::read_to_string(&target).ok();
+        let user_no_display = previous
+            .as_deref()
+            .map(DesktopEntry::parse)
+            .filter(|entry| entry.get(MAIN_GROUP, MIRROR_MARKER) == Some(package))
+            .and_then(|entry| entry.get(MAIN_GROUP, NO_DISPLAY).map(str::to_owned));
         let Some(mirrored) = fs::read_to_string(path)
             .ok()
-            .and_then(|text| mirror_entry(&text, package))
+            .and_then(|text| mirror_entry(&text, package, user_no_display.as_deref()))
         else {
             log::warn!("skipping unreadable desktop entry {}", path.display());
             continue;
         };
-        let target = target_dir.join(file_of_package(package));
-        if fs::read_to_string(&target).ok().as_deref() != Some(&mirrored) {
+        if previous.as_deref() != Some(&mirrored) {
             atomic::write(&target, mirrored.as_bytes())?;
             report.written.push(package.clone());
         }
@@ -185,6 +193,23 @@ mod tests {
         let report = sync(&dirs.source, &dirs.target)?;
         assert_eq!(report.removed, ["org.example.notes"]);
         assert!(foreign.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_the_users_no_display() -> io::Result<()> {
+        let dirs = Dirs::new("no-display")?;
+        let source = dirs.source.join("waydroid.org.example.notes.desktop");
+        fs::write(&source, NOTES)?;
+        sync(&dirs.source, &dirs.target)?;
+        let target = dirs.target.join("waydroid.org.example.notes.desktop");
+        let hidden = fs::read_to_string(&target)?.replace("Exec=", "NoDisplay=true\nExec=");
+        fs::write(&target, hidden)?;
+        fs::write(&source, NOTES.replace("Name=Notes", "Name=Notes 2"))?;
+        sync(&dirs.source, &dirs.target)?;
+        let mirrored = fs::read_to_string(&target)?;
+        assert!(mirrored.contains("Name=Notes 2"));
+        assert!(mirrored.contains("NoDisplay=true"));
         Ok(())
     }
 

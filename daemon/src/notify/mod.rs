@@ -2,26 +2,28 @@
 //! crownos-ipc service or, when it is not running, freedesktop
 //! notifications.
 
+mod close_reason;
 pub mod content;
 mod crownotify;
 mod freedesktop;
+#[cfg(test)]
+mod tests;
 
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
+use crownos_ipc::Pending;
 use runtime::host::Buses;
 
 use crate::notice::Notifier;
+pub use close_reason::CloseReason;
 pub use content::{Content, SetupNotice, setup_card};
 use crownotify::crownotify as proto;
 use freedesktop::{Freedesktop, Residence};
 
 const APP_NAME: &str = "Android apps";
 const ICON: &str = "android";
-/// How long a call to crownotify may take.
-const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long crownotify shows a one-off notice, in milliseconds.
 const NOTICE_TIMEOUT_MS: u32 = 8000;
 
@@ -29,7 +31,7 @@ const NOTICE_TIMEOUT_MS: u32 = 8000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UserAction {
     Invoked { id: u32, action: String },
-    Closed { id: u32 },
+    Closed { id: u32, reason: CloseReason },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +46,14 @@ struct Posted {
     channel: Channel,
 }
 
+/// What the setup card becomes once crownotify answers the request in
+/// flight, which carries the id the next update replaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SetupChange {
+    Show(SetupNotice),
+    Close,
+}
+
 pub struct Notifications {
     notifier: Notifier,
     buses: Option<Arc<Buses>>,
@@ -52,6 +62,11 @@ pub struct Notifications {
     crownotify: Option<proto::Client>,
     freedesktop: Option<Freedesktop>,
     setup: Option<(Posted, SetupNotice)>,
+    /// A setup card request crownotify has not answered yet.
+    setup_sending: Option<(Pending<u32>, SetupNotice)>,
+    setup_next: Option<SetupChange>,
+    /// One-off notices crownotify has not answered yet.
+    notices_sending: Vec<Pending<u32>>,
 }
 
 impl Notifications {
@@ -64,23 +79,117 @@ impl Notifications {
             crownotify: None,
             freedesktop: None,
             setup: None,
+            setup_sending: None,
+            setup_next: None,
+            notices_sending: Vec::new(),
         }
     }
 
-    /// Shows `notice` on the one setup card, replacing what it said.
+    /// Shows `notice` on the one setup card, replacing what it said. The
+    /// event loop never waits for crownotify: while a request is in flight,
+    /// only the newest notice is kept and sent once the answer arrives.
     pub fn show_setup(&mut self, notice: SetupNotice) {
-        if self
-            .setup
-            .as_ref()
-            .is_some_and(|(_, shown)| *shown == notice)
-        {
+        let latest = match &self.setup_next {
+            Some(SetupChange::Show(next)) => Some(next),
+            Some(SetupChange::Close) => None,
+            None => self
+                .setup_sending
+                .as_ref()
+                .map(|(_, sending)| sending)
+                .or(self.setup.as_ref().map(|(_, shown)| shown)),
+        };
+        if latest == Some(&notice) {
             return;
         }
+        if self.setup_sending.is_some() {
+            self.setup_next = Some(SetupChange::Show(notice));
+            return;
+        }
+        self.send_setup(notice);
+    }
+
+    fn send_setup(&mut self, notice: SetupNotice) {
         let card = setup_card(&notice);
         let replaces = self.setup.as_ref().map(|(posted, _)| *posted);
-        match self.post_progress(replaces, &card) {
-            Some(posted) => self.setup = Some((posted, notice)),
-            None => log::warn!("could not show the setup notification: {}", card.summary),
+        let replaces_id = replaces
+            .filter(|posted| posted.channel == Channel::Crownotify)
+            .map_or(0, |posted| posted.id);
+        if let Some(client) = self.crownotify() {
+            let sent = client.send_progress_notification(
+                replaces_id,
+                APP_NAME.into(),
+                ICON.into(),
+                card.summary.clone(),
+                card.body.clone(),
+                card.percent,
+                card.action_list(),
+            );
+            match sent {
+                Ok(pending) => {
+                    self.setup_sending = Some((pending, notice));
+                    return;
+                }
+                Err(error) => self.lost_crownotify(&error),
+            }
+        }
+        self.post_setup_through_freedesktop(replaces, notice);
+    }
+
+    fn post_setup_through_freedesktop(&mut self, replaces: Option<Posted>, notice: SetupNotice) {
+        let card = setup_card(&notice);
+        let replaces_id = replaces
+            .filter(|posted| posted.channel == Channel::Freedesktop)
+            .map_or(0, |posted| posted.id);
+        let notifier = self.notifier.clone();
+        let Some(freedesktop) = self.freedesktop() else {
+            log::warn!("could not show the setup notification: {}", card.summary);
+            return;
+        };
+        match freedesktop.notify(
+            replaces_id,
+            APP_NAME,
+            ICON,
+            &card,
+            Residence::Resident,
+            &notifier,
+        ) {
+            Ok(id) => {
+                let posted = Posted {
+                    id,
+                    channel: Channel::Freedesktop,
+                };
+                self.setup = Some((posted, notice));
+            }
+            Err(error) => log::warn!("freedesktop notifications failed: {error}"),
+        }
+    }
+
+    /// Takes crownotify's answer to the setup card request in flight, then
+    /// applies the change that waited for it.
+    fn settle_setup(&mut self) {
+        let (Some(client), Some((pending, _))) = (&mut self.crownotify, &self.setup_sending) else {
+            return;
+        };
+        match client.take(pending) {
+            Ok(None) => return,
+            Ok(Some(id)) => {
+                if let Some((_, notice)) = self.setup_sending.take() {
+                    let posted = Posted {
+                        id,
+                        channel: Channel::Crownotify,
+                    };
+                    self.setup = Some((posted, notice));
+                }
+            }
+            Err(error) => {
+                self.lost_crownotify(&error);
+                return;
+            }
+        }
+        match self.setup_next.take() {
+            Some(SetupChange::Show(notice)) => self.show_setup(notice),
+            Some(SetupChange::Close) => self.close_setup(),
+            None => {}
         }
     }
 
@@ -96,14 +205,20 @@ impl Notifications {
             .is_some_and(|(_, notice)| !setup_card(notice).actions.is_empty())
     }
 
-    pub fn forget(&mut self, id: u32) {
-        if self.setup_id() == Some(id) {
+    /// Forgets the setup card when it is gone for good. After a dismiss,
+    /// updates keep going to the same id, so no second card appears.
+    pub fn closed(&mut self, id: u32, reason: CloseReason) {
+        if self.setup_id() == Some(id) && reason.ends_card() {
             self.setup = None;
         }
     }
 
     /// Takes the setup card down.
     pub fn close_setup(&mut self) {
+        if self.setup_sending.is_some() {
+            self.setup_next = Some(SetupChange::Close);
+            return;
+        }
         let Some((posted, _)) = self.setup.take() else {
             return;
         };
@@ -124,17 +239,18 @@ impl Notifications {
     /// A one-off notice that expires by itself.
     pub fn post(&mut self, card: &Content) {
         if let Some(client) = self.crownotify() {
-            let sent = client
-                .send_general_notification(
-                    APP_NAME.into(),
-                    card.summary.clone(),
-                    card.body.clone(),
-                    NOTICE_TIMEOUT_MS,
-                    card.action_list(),
-                )
-                .and_then(|pending| client.wait(pending, Some(CALL_TIMEOUT)));
+            let sent = client.send_general_notification(
+                APP_NAME.into(),
+                card.summary.clone(),
+                card.body.clone(),
+                NOTICE_TIMEOUT_MS,
+                card.action_list(),
+            );
             match sent {
-                Ok(_) => return,
+                Ok(pending) => {
+                    self.notices_sending.push(pending);
+                    return;
+                }
                 Err(error) => self.lost_crownotify(&error),
             }
         }
@@ -163,12 +279,19 @@ impl Notifications {
                     id: invoked.id,
                     action: invoked.action,
                 },
-                proto::Event::NotificationClosed(closed) => UserAction::Closed { id: closed.id },
+                proto::Event::NotificationClosed(closed) => UserAction::Closed {
+                    id: closed.id,
+                    reason: CloseReason::from_wire(closed.reason.into()),
+                },
             });
         }
+        self.notices_sending
+            .retain(|pending| matches!(client.take(pending), Ok(None)));
         if client.is_closed() {
-            self.crownotify = None;
+            self.lost_crownotify(&crownos_ipc::Error::Disconnected);
+            return actions;
         }
+        self.settle_setup();
         actions
     }
 
@@ -191,56 +314,6 @@ impl Notifications {
         }
     }
 
-    fn post_progress(&mut self, replaces: Option<Posted>, card: &Content) -> Option<Posted> {
-        let replaces_on = |channel| {
-            replaces
-                .filter(|posted| posted.channel == channel)
-                .map_or(0, |posted| posted.id)
-        };
-        if let Some(client) = self.crownotify() {
-            let sent = client
-                .send_progress_notification(
-                    replaces_on(Channel::Crownotify),
-                    APP_NAME.into(),
-                    ICON.into(),
-                    card.summary.clone(),
-                    card.body.clone(),
-                    card.percent,
-                    card.action_list(),
-                )
-                .and_then(|pending| client.wait(pending, Some(CALL_TIMEOUT)));
-            match sent {
-                Ok(id) => {
-                    return Some(Posted {
-                        id,
-                        channel: Channel::Crownotify,
-                    });
-                }
-                Err(error) => self.lost_crownotify(&error),
-            }
-        }
-        let notifier = self.notifier.clone();
-        let replaces_id = replaces_on(Channel::Freedesktop);
-        let freedesktop = self.freedesktop()?;
-        match freedesktop.notify(
-            replaces_id,
-            APP_NAME,
-            ICON,
-            card,
-            Residence::Resident,
-            &notifier,
-        ) {
-            Ok(id) => Some(Posted {
-                id,
-                channel: Channel::Freedesktop,
-            }),
-            Err(error) => {
-                log::warn!("freedesktop notifications failed: {error}");
-                None
-            }
-        }
-    }
-
     fn crownotify(&mut self) -> Option<&mut proto::Client> {
         if self.crownotify.is_none() {
             self.crownotify = connect_crownotify(&self.socket_dir);
@@ -256,19 +329,24 @@ impl Notifications {
         self.freedesktop.as_mut()
     }
 
+    /// Drops the connection. A setup card request it did not answer goes
+    /// to the freedesktop fallback instead.
     fn lost_crownotify(&mut self, error: &crownos_ipc::Error) {
         log::info!("crownotify is not reachable: {error}");
         self.crownotify = None;
+        self.notices_sending.clear();
+        if let Some((_, notice)) = self.setup_sending.take() {
+            let replaces = self.setup.as_ref().map(|(posted, _)| *posted);
+            self.post_setup_through_freedesktop(replaces, notice);
+        }
     }
 }
 
+/// Connects and subscribes without waiting for the answers: a refused
+/// subscription only means that no events arrive.
 fn connect_crownotify(socket_dir: &Path) -> Option<proto::Client> {
     let mut client = proto::Client::connect_in(socket_dir).ok()?;
-    client
-        .subscribe_blocking::<proto::ActionInvoked>(Some(CALL_TIMEOUT))
-        .ok()?;
-    client
-        .subscribe_blocking::<proto::NotificationClosed>(Some(CALL_TIMEOUT))
-        .ok()?;
+    let _ = client.subscribe::<proto::ActionInvoked>().ok()?;
+    let _ = client.subscribe::<proto::NotificationClosed>().ok()?;
     Some(client)
 }
