@@ -8,7 +8,7 @@ Every lane builds against these contracts and nothing else. A contract changes o
 | 2 | HWC ⇄ agent records | frozen v1 | `crates/agent-wire` and `agent-wire-vectors.txt` |
 | 3 | daemon ⇄ agent records | frozen v1 | `crates/agent-wire` and `agent-wire-vectors.txt` |
 | 4 | `crownos-android` crownos-ipc service | frozen v1 (install_package, open_uri, open_app_settings appended at integration) | `crates/android-protocol` |
-| 5 | `setup.json` | frozen v1 | `crates/setup-state` |
+| 5 | `setup.json` | frozen v1 (`updated_unix_ms` appended) | `crates/setup-state` |
 | 6 | `android.ron` (system and user) | frozen v1 | `crownos-config` branch `android/base`: `system/android.rs`, `schema/android.rs` |
 | 7 | crownotify progress notifications | frozen v1 | below; the notify lane adds it to `crownotify/src/proto.rs` |
 | 8 | overlay bundle manifest | frozen v1 | `crates/bundle` (`Manifest`) |
