@@ -25,6 +25,8 @@ A peer drops the connection on an unknown type, an oversized record or a malform
 
 Both sides send `Hello` first and close the connection when `wire` differs.
 
+The agent keeps one peer for each socket. A new peer replaces a peer that has not sent its `Hello` yet. While a peer is connected after its `Hello`, the agent closes each new connection at once. On `agent.sock` the agent admits only the host user's uid from outside the container's pid namespace, where SO_PEERCRED gives pid 0.
+
 | Type | Name | Payload |
 |---|---|---|
 | 0x0001 | `Hello` | `wire: u32`, `bundle: str` |

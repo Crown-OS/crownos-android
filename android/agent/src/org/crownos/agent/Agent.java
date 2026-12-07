@@ -1,11 +1,12 @@
 package org.crownos.agent;
 
+import android.net.Credentials;
 import android.net.LocalServerSocket;
 import android.os.Process;
 import android.os.SystemClock;
 
 import java.io.IOException;
-import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 
 import org.crownos.agent.link.DaemonSession;
 import org.crownos.agent.link.HwcSession;
@@ -42,8 +43,8 @@ final class Agent {
 
     void run() {
         BootSettings.applyActiveApps();
-        PeerLink hwc = link("hwc", hwcSocket(), uid -> uid == Process.ROOT_UID || uid == SYSTEM_UID);
-        PeerLink daemon = link("daemon", daemonSocket(), host::is);
+        PeerLink hwc = link("hwc", hwcSocket(), Agent::isComposer);
+        PeerLink daemon = link("daemon", daemonSocket(), host::admits);
         TaskCoordinator coordinator = new TaskCoordinator(loop,
                 SystemProps.getInt("persist.waydroid.width", DEFAULT_DISPLAY_SIZE),
                 SystemProps.getInt("persist.waydroid.height", DEFAULT_DISPLAY_SIZE),
@@ -77,8 +78,12 @@ final class Agent {
         daemonSession.markReady(BootClock.millisSinceInit());
     }
 
-    private PeerLink link(String name, LocalServerSocket socket, IntPredicate admitsUid) {
-        return socket == null ? null : new PeerLink(name, socket, admitsUid, bundle, loop);
+    private PeerLink link(String name, LocalServerSocket socket, Predicate<Credentials> admits) {
+        return socket == null ? null : new PeerLink(name, socket, admits, bundle, loop);
+    }
+
+    private static boolean isComposer(Credentials peer) {
+        return peer.getUid() == Process.ROOT_UID || peer.getUid() == SYSTEM_UID;
     }
 
     private static RecordSink sink(PeerLink link) {

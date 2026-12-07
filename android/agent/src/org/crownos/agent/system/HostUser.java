@@ -1,6 +1,9 @@
 package org.crownos.agent.system;
 
+import android.net.Credentials;
+
 import org.crownos.agent.platform.SystemProps;
+import org.crownos.agent.policy.DaemonPeerPolicy;
 
 /**
  * The desktop user running the Waydroid session. Waydroid writes its ids into {@code waydroid.host.uid}
@@ -25,7 +28,8 @@ public final class HostUser {
         return new HostUser(uid, SystemProps.getInt("waydroid.host.gid", uid));
     }
 
-    public boolean is(int peerUid) {
-        return peerUid == uid;
+    /** Whether {@code peer} is the host user's daemon, not an Android process with the same uid. */
+    public boolean admits(Credentials peer) {
+        return DaemonPeerPolicy.admits(peer.getUid(), peer.getPid(), uid);
     }
 }
