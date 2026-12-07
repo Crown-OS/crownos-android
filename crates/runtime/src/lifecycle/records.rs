@@ -29,11 +29,7 @@ impl Lifecycle {
             }
             Record::Hello { wire, bundle } => self.hello(wire, &bundle, now),
             Record::Ready { boot_ms } => self.ready(boot_ms, now),
-            Record::TaskOpened { task, package } => {
-                self.tasks.insert(task, Some(package));
-                self.idle.disarm();
-                self.effects.push(Effect::StatusChanged);
-            }
+            Record::TaskOpened { task, package } => self.task_opened(task, package),
             Record::TaskClosed { task } => {
                 self.tasks.remove(&task);
                 self.windows_changed(now);
@@ -56,6 +52,21 @@ impl Lifecycle {
             Record::GsfId { id } => self.gsf_id(id, now),
             other => log::warn!("ignoring agent record {:#06x}", other.kind()),
         }
+    }
+
+    /// A new task, or a launch that raised a task that was open already,
+    /// for example one adopted without its package. Only a new window in
+    /// task-window mode takes the splash's place, so the other cases close
+    /// the splash at once.
+    fn task_opened(&mut self, task: u32, package: String) {
+        let already_open = self.tasks.insert(task, Some(package.clone())).is_some();
+        self.idle.disarm();
+        self.effects.push(if already_open || self.in_safe_mode() {
+            Effect::CloseSplash { package }
+        } else {
+            Effect::ExpectWindow { package }
+        });
+        self.effects.push(Effect::StatusChanged);
     }
 
     fn windows_changed(&mut self, now: Instant) {

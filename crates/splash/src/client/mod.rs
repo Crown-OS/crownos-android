@@ -27,6 +27,9 @@ use window::{Content, SplashWindow, WindowId};
 const SPLASH_LIFETIME: Duration = Duration::from_secs(120);
 /// A failed launch shows its reason this long.
 const FAILURE_LIFETIME: Duration = Duration::from_secs(3);
+/// After an app's task opens, the compositor gets this long to hand the
+/// splash over to the app's window before the splash closes by itself.
+const HANDOVER_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SplashError {
@@ -145,6 +148,21 @@ impl Splashes {
 
     pub fn close(&mut self, package: &str) {
         self.state.close_where(|window| window.package == package);
+    }
+
+    /// The window of `package` is on its way. The compositor normally hands
+    /// the splash over to it; when it cannot, the splash closes soon anyway
+    /// instead of after [`SPLASH_LIFETIME`].
+    pub fn window_expected(&mut self, package: &str, now: Instant) {
+        let closes_at = now + HANDOVER_GRACE;
+        for window in self
+            .state
+            .windows
+            .iter_mut()
+            .filter(|window| window.package == package)
+        {
+            window.closes_at = window.closes_at.min(closes_at);
+        }
     }
 
     pub fn is_open(&self, package: &str) -> bool {

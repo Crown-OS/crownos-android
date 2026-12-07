@@ -43,6 +43,16 @@ impl Daemon {
                     log::warn!("could not show why {package} failed: {error}");
                 }
             }
+            Effect::CloseSplash { package } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    splashes.close(&package);
+                }
+            }
+            Effect::ExpectWindow { package } => {
+                if let Some(splashes) = self.wayland.connected() {
+                    splashes.window_expected(&package, now);
+                }
+            }
             Effect::StartSession { venus } => match self.prepare_session(now) {
                 Ok(()) => self.host.submit(Job::StartSession { venus }),
                 Err(reason) => self

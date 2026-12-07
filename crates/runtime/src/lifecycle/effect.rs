@@ -19,6 +19,16 @@ pub enum Effect {
         package: String,
         reason: String,
     },
+    /// The window of `package` already shows, so no placeholder handover
+    /// follows: close its splash now.
+    CloseSplash {
+        package: String,
+    },
+    /// The task of `package` opened. Close its splash soon if the
+    /// compositor does not hand it over to the new window.
+    ExpectWindow {
+        package: String,
+    },
     /// Create the Wayland security context and data home, then start the
     /// container, the render service on the Venus tier and the session unit.
     StartSession {

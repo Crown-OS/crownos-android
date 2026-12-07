@@ -750,3 +750,38 @@ fn an_agent_that_does_not_close_after_shutdown_is_stopped_anyway() {
     assert!(effects.contains(&Effect::DropAgent));
     assert!(stops(&effects));
 }
+
+#[test]
+fn a_new_task_waits_for_the_handover_and_a_raised_task_closes_its_splash() {
+    let clock = FakeClock::new();
+    let mut lifecycle = lifecycle(&clock);
+    lifecycle.adopt(clock.now());
+    lifecycle.agent_connected();
+    lifecycle.agent_record(hello(BUNDLE), clock.now());
+    lifecycle.agent_record(Record::Ready { boot_ms: 1 }, clock.now());
+    lifecycle.agent_record(Record::Tasks { tasks: vec![3] }, clock.now());
+    lifecycle.take_effects();
+
+    lifecycle.agent_record(
+        Record::TaskOpened {
+            task: 3,
+            package: PACKAGE.into(),
+        },
+        clock.now(),
+    );
+    assert!(lifecycle.take_effects().contains(&Effect::CloseSplash {
+        package: PACKAGE.into()
+    }));
+    assert!(lifecycle.has_task(PACKAGE), "the package is learned");
+
+    lifecycle.agent_record(
+        Record::TaskOpened {
+            task: 4,
+            package: "org.example".into(),
+        },
+        clock.now(),
+    );
+    assert!(lifecycle.take_effects().contains(&Effect::ExpectWindow {
+        package: "org.example".into()
+    }));
+}
