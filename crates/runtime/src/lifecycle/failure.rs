@@ -3,7 +3,8 @@ use std::time::Instant;
 use super::{AfterStop, Effect, FAILED_BOOTS_FOR_SAFE_MODE, Lifecycle, Milestone};
 
 impl Lifecycle {
-    /// A boot that will not reach `Ready`.
+    /// A boot that reached the agent stage, or later, and will not reach
+    /// `Ready`. It counts toward safe mode.
     pub(super) fn boot_failed(&mut self, reason: String, now: Instant) {
         self.persisted.failed_boots = self.persisted.failed_boots.saturating_add(1);
         self.persist();
@@ -11,20 +12,34 @@ impl Lifecycle {
             "boot {} in a row failed: {reason}",
             self.persisted.failed_boots
         );
-        self.report(Milestone::BootFailed {
-            reason: reason.clone(),
-        });
-        if self.is_warming_up() {
-            self.report(Milestone::WarmUpFailed {
-                reason: reason.clone(),
-            });
-        }
+        self.report_boot_failure(&reason);
         if self.persisted.failed_boots >= FAILED_BOOTS_FOR_SAFE_MODE && !self.in_safe_mode() {
             self.enter_safe_mode(reason, now);
             return;
         }
         self.fail_errands(&reason);
         self.begin_stop(AfterStop::Rest, now);
+    }
+
+    /// A boot that failed on the host before Android ran: no compositor,
+    /// polkit, or a host step that timed out. It says nothing about the
+    /// bundle, so it does not count toward safe mode.
+    pub(super) fn host_failed(&mut self, reason: String, now: Instant) {
+        log::warn!("could not start Android: {reason}");
+        self.report_boot_failure(&reason);
+        self.fail_errands(&reason);
+        self.begin_stop(AfterStop::Rest, now);
+    }
+
+    fn report_boot_failure(&mut self, reason: &str) {
+        self.report(Milestone::BootFailed {
+            reason: reason.to_owned(),
+        });
+        if self.is_warming_up() {
+            self.report(Milestone::WarmUpFailed {
+                reason: reason.to_owned(),
+            });
+        }
     }
 
     /// A bundle mismatch, a failed handshake or a boot past the deadline.

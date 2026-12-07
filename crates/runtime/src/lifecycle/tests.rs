@@ -341,9 +341,11 @@ fn a_failed_safe_mode_boot_is_not_restarted_again() {
     let mut clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
     lifecycle.submit(launch(), clock.now());
+    lifecycle.session_started();
     let now = clock.advance(READY_TIMEOUT);
     lifecycle.tick(now);
     lifecycle.stopped(now);
+    lifecycle.session_started();
     lifecycle.take_effects();
     let now = clock.advance(READY_TIMEOUT);
     lifecycle.tick(now);
@@ -351,41 +353,74 @@ fn a_failed_safe_mode_boot_is_not_restarted_again() {
     assert!(!effects.contains(&Effect::SetSafeMode(true)));
     assert!(effects.contains(&Effect::FailSplash {
         package: PACKAGE.into(),
-        reason: "Android did not finish starting within two minutes.".into(),
+        reason: "Android did not finish starting in time.".into(),
     }));
     lifecycle.stopped(now);
     assert_eq!(lifecycle.state(), RuntimeState::Stopped);
 }
 
 #[test]
-fn three_failed_boots_in_a_row_trigger_safe_mode() {
+fn host_failures_do_not_count_toward_safe_mode() {
     let clock = FakeClock::new();
     let mut lifecycle = lifecycle(&clock);
-    for attempt in 1..=FAILED_BOOTS_FOR_SAFE_MODE {
+    for _ in 0..=FAILED_BOOTS_FOR_SAFE_MODE {
         lifecycle.submit(launch(), clock.now());
         lifecycle.session_failed(
-            BootFailure::Host("the session unit failed".into()),
+            BootFailure::Host("there is no Wayland compositor".into()),
             clock.now(),
         );
         let effects = lifecycle.take_effects();
-        assert_eq!(lifecycle.persisted().failed_boots, attempt);
-        let safe = effects.contains(&Effect::SetSafeMode(true));
-        assert_eq!(safe, attempt == FAILED_BOOTS_FOR_SAFE_MODE);
+        assert!(!effects.contains(&Effect::SetSafeMode(true)));
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::FailSplash { .. }))
+        );
         lifecycle.stopped(clock.now());
-        if !safe {
-            assert_eq!(lifecycle.state(), RuntimeState::Stopped);
-        }
+        assert_eq!(lifecycle.state(), RuntimeState::Stopped);
     }
+    assert_eq!(lifecycle.persisted().failed_boots, 0);
+}
+
+#[test]
+fn a_session_that_never_starts_is_a_host_failure() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = lifecycle(&clock);
+    lifecycle.submit(launch(), clock.now());
+    lifecycle.tick(clock.advance(READY_TIMEOUT));
+    let effects = lifecycle.take_effects();
+    assert!(!effects.contains(&Effect::SetSafeMode(true)));
+    assert!(stops(&effects));
+}
+
+#[test]
+fn the_first_boot_after_setup_gets_more_time() {
+    let mut clock = FakeClock::new();
+    let mut lifecycle = Lifecycle::new(Persisted::default(), 5);
+    lifecycle.set_installation(installed(false, GpuTier::Native), clock.now());
+    lifecycle.session_started();
+    lifecycle.take_effects();
+    lifecycle.tick(clock.advance(READY_TIMEOUT));
     assert_eq!(lifecycle.state(), RuntimeState::Starting);
+    lifecycle.tick(clock.advance(WARM_UP_READY_TIMEOUT - READY_TIMEOUT));
+    assert!(
+        lifecycle
+            .take_effects()
+            .contains(&Effect::SetSafeMode(true))
+    );
 }
 
 #[test]
 fn a_ready_boot_resets_the_failure_count() {
     let clock = FakeClock::new();
-    let mut lifecycle = lifecycle(&clock);
-    lifecycle.submit(launch(), clock.now());
-    lifecycle.session_failed(BootFailure::Host("failed".into()), clock.now());
-    lifecycle.stopped(clock.now());
+    let mut lifecycle = Lifecycle::new(
+        Persisted {
+            failed_boots: 2,
+            ..warmed()
+        },
+        5,
+    );
+    lifecycle.set_installation(installed(false, GpuTier::Native), clock.now());
     lifecycle.take_effects();
     lifecycle.submit(launch(), clock.now());
     boot(&mut lifecycle, &clock, BUNDLE);

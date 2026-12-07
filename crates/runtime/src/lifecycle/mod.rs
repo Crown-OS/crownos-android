@@ -27,6 +27,9 @@ use phase::{AfterStop, Boot, BootStage, Link, Phase, Run};
 
 /// Android must report `Ready` this long after a boot starts.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(120);
+/// The first boot after setup builds Android's caches, so it gets longer
+/// before it counts as hung and turns on safe mode for the whole bundle.
+pub const WARM_UP_READY_TIMEOUT: Duration = Duration::from_secs(300);
 /// A running Android whose agent stays away this long is stopped.
 pub const AGENT_RECONNECT_GRACE: Duration = Duration::from_secs(30);
 /// How long Android gets to shut down after `Shutdown`, before its session
@@ -299,7 +302,7 @@ impl Lifecycle {
                 self.phase = Phase::Refused { message };
                 self.effects.push(Effect::StatusChanged);
             }
-            BootFailure::Host(reason) => self.boot_failed(reason, now),
+            BootFailure::Host(reason) => self.host_failed(reason, now),
         }
     }
 
@@ -382,7 +385,11 @@ impl Lifecycle {
     pub fn tick(&mut self, now: Instant) {
         match &mut self.phase {
             Phase::Booting(boot) if now >= boot.deadline => {
-                self.trigger_safe_mode("Android did not finish starting within two minutes.", now);
+                if boot.stage == BootStage::Session {
+                    self.host_failed("The Android session did not start in time.".into(), now);
+                } else {
+                    self.trigger_safe_mode("Android did not finish starting in time.", now);
+                }
             }
             Phase::Running(run) => {
                 if let Some(since) = run.link.lost_since() {
@@ -420,8 +427,13 @@ impl Lifecycle {
 
     fn begin_boot(&mut self, now: Instant, safe_mode: bool) {
         let safe_mode = safe_mode || self.persisted.safe_mode_bundle.is_some();
+        let ready_timeout = if self.is_warming_up() {
+            WARM_UP_READY_TIMEOUT
+        } else {
+            READY_TIMEOUT
+        };
         self.phase = Phase::Booting(Boot {
-            deadline: now + READY_TIMEOUT,
+            deadline: now + ready_timeout,
             stage: BootStage::Session,
             safe_mode,
         });
