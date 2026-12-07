@@ -2,6 +2,7 @@
 //! crownos-ipc service or, when it is not running, freedesktop
 //! notifications.
 
+mod close_reason;
 pub mod content;
 mod crownotify;
 mod freedesktop;
@@ -14,6 +15,7 @@ use std::time::Duration;
 use runtime::host::Buses;
 
 use crate::notice::Notifier;
+pub use close_reason::CloseReason;
 pub use content::{Content, SetupNotice, setup_card};
 use crownotify::crownotify as proto;
 use freedesktop::{Freedesktop, Residence};
@@ -29,7 +31,7 @@ const NOTICE_TIMEOUT_MS: u32 = 8000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UserAction {
     Invoked { id: u32, action: String },
-    Closed { id: u32 },
+    Closed { id: u32, reason: CloseReason },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,8 +98,10 @@ impl Notifications {
             .is_some_and(|(_, notice)| !setup_card(notice).actions.is_empty())
     }
 
-    pub fn forget(&mut self, id: u32) {
-        if self.setup_id() == Some(id) {
+    /// Forgets the setup card when it is gone for good. After a dismiss,
+    /// updates keep going to the same id, so no second card appears.
+    pub fn closed(&mut self, id: u32, reason: CloseReason) {
+        if self.setup_id() == Some(id) && reason.ends_card() {
             self.setup = None;
         }
     }
@@ -163,7 +167,10 @@ impl Notifications {
                     id: invoked.id,
                     action: invoked.action,
                 },
-                proto::Event::NotificationClosed(closed) => UserAction::Closed { id: closed.id },
+                proto::Event::NotificationClosed(closed) => UserAction::Closed {
+                    id: closed.id,
+                    reason: CloseReason::from_wire(closed.reason.into()),
+                },
             });
         }
         if client.is_closed() {

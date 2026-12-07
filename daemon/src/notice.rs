@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use runtime::lifecycle::BootFailure;
 
 use crate::deferred::ReplyTo;
+use crate::notify::CloseReason;
 
 const WAKE_BATCH: usize = 64;
 
@@ -43,6 +44,7 @@ pub enum Notice {
     },
     NotificationClosed {
         id: u32,
+        reason: CloseReason,
     },
 }
 

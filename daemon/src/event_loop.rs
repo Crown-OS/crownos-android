@@ -219,8 +219,8 @@ impl Daemon {
             Notice::NotificationAction { id, action } => {
                 self.handle_user_action(UserAction::Invoked { id, action }, now);
             }
-            Notice::NotificationClosed { id } => {
-                self.handle_user_action(UserAction::Closed { id }, now)
+            Notice::NotificationClosed { id, reason } => {
+                self.handle_user_action(UserAction::Closed { id, reason }, now)
             }
         }
     }
