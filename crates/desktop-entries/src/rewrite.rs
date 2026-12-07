@@ -4,13 +4,16 @@ use crate::{DesktopEntry, MAIN_GROUP, MIRROR_MARKER, is_package_name};
 
 /// The action Waydroid adds for an app's Android settings page.
 const SETTINGS_ACTION: &str = "app-settings";
-const KEPT_KEYS: [&str; 3] = ["Icon", "Categories", "NoDisplay"];
+const KEPT_KEYS: [&str; 2] = ["Icon", "Categories"];
+const NO_DISPLAY: &str = "NoDisplay";
 
 /// The menu entry for `package`, built from the entry Waydroid wrote. Name,
 /// Icon, Categories and NoDisplay are kept; the app launches through
-/// `crown-android` and its windows group under `waydroid.<package>`. `None`
-/// when the source has no name or the package name is malformed.
-pub fn mirror_entry(source: &str, package: &str) -> Option<String> {
+/// `crown-android` and its windows group under `waydroid.<package>`.
+/// `user_no_display`, the value in the mirror the user may have edited,
+/// wins over Waydroid's. `None` when the source has no name or the package
+/// name is malformed.
+pub fn mirror_entry(source: &str, package: &str, user_no_display: Option<&str>) -> Option<String> {
     if !is_package_name(package) {
         return None;
     }
@@ -26,6 +29,9 @@ pub fn mirror_entry(source: &str, package: &str) -> Option<String> {
         if let Some(value) = source.get(MAIN_GROUP, key) {
             mirror.set(MAIN_GROUP, key, value);
         }
+    }
+    if let Some(value) = user_no_display.or_else(|| source.get(MAIN_GROUP, NO_DISPLAY)) {
+        mirror.set(MAIN_GROUP, NO_DISPLAY, value);
     }
     mirror.set(
         MAIN_GROUP,
@@ -96,7 +102,7 @@ Exec=crown-android settings com.whatsapp
     #[test]
     fn rewrites_launch_and_settings_through_crown_android() {
         assert_eq!(
-            mirror_entry(WAYDROID_ENTRY, "com.whatsapp").as_deref(),
+            mirror_entry(WAYDROID_ENTRY, "com.whatsapp", None).as_deref(),
             Some(MIRRORED)
         );
     }
@@ -104,14 +110,17 @@ Exec=crown-android settings com.whatsapp
     #[test]
     fn keeps_no_display_for_system_apps() {
         let source = "[Desktop Entry]\nName=Settings\nNoDisplay=true\n";
-        let mirrored = mirror_entry(source, "com.android.settings").unwrap_or_default();
+        let mirrored = mirror_entry(source, "com.android.settings", None).unwrap_or_default();
         assert!(mirrored.contains("\nNoDisplay=true\n"));
         assert!(!mirrored.contains("Actions="));
     }
 
     #[test]
     fn refuses_entries_without_a_name_or_with_a_bad_package() {
-        assert_eq!(mirror_entry("[Desktop Entry]\nIcon=x\n", "com.x"), None);
-        assert_eq!(mirror_entry(WAYDROID_ENTRY, "com.x;reboot"), None);
+        assert_eq!(
+            mirror_entry("[Desktop Entry]\nIcon=x\n", "com.x", None),
+            None
+        );
+        assert_eq!(mirror_entry(WAYDROID_ENTRY, "com.x;reboot", None), None);
     }
 }
