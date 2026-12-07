@@ -1,13 +1,19 @@
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zbus::blocking::Connection;
+use zbus::blocking::connection::Builder;
 use zbus::zvariant::{DynamicType, OwnedValue};
 
 use super::HostError;
 
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+/// A call without a reply after this long fails, so a wedged service such
+/// as a stuck `ContainerManager.Stop` cannot hold the host worker forever.
+/// The stop sequence then goes on to systemd `StopUnit`.
+const METHOD_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The system and session bus, each connected on first use.
 #[derive(Default)]
@@ -18,22 +24,22 @@ pub struct Buses {
 
 impl Buses {
     pub fn system(&self) -> Result<&Connection, HostError> {
-        connected(&self.system, Connection::system)
+        connected(&self.system, Builder::system)
     }
 
     pub fn session(&self) -> Result<&Connection, HostError> {
-        connected(&self.session, Connection::session)
+        connected(&self.session, Builder::session)
     }
 }
 
 fn connected(
     slot: &OnceLock<Connection>,
-    connect: fn() -> zbus::Result<Connection>,
+    builder: fn() -> zbus::Result<Builder<'static>>,
 ) -> Result<&Connection, HostError> {
     if let Some(connection) = slot.get() {
         return Ok(connection);
     }
-    let connection = connect()?;
+    let connection = builder()?.method_timeout(METHOD_TIMEOUT).build()?;
     Ok(slot.get_or_init(|| connection))
 }
 
