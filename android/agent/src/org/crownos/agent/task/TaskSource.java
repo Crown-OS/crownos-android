@@ -97,7 +97,9 @@ public final class TaskSource {
         }
         boolean unowned = false;
         for (ActivityManager.RunningTaskInfo info : running) {
-            if (Hidden.booleanField(info, "isVisible") && !coordinator.hasLeash(info.taskId)) {
+            // The organizer owns root tasks. The visible child of Home has no leash of its own.
+            if (Hidden.booleanField(info, "isVisible") && !coordinator.hasLeash(info.taskId)
+                    && TaskSnapshot.of(info).isApp()) {
                 unowned = true;
                 break;
             }
