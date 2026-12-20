@@ -15,7 +15,7 @@ Ground rules for every agent:
 ### Offline half
 - [~] S1 Android windowing: static analysis of the pinned image, plus the agent prototype and the experiment kit.
 - [x] S2 HWC build: NDK out-of-tree build of the stock HWC, then symbol resolution.
-  - H1, H2 and H3 GO: 290/290 imports resolve as `std::__1`, the HIDL ABI matches the image, and the gralloc handle layout matches. H4 NEEDS-RUNTIME.
+  - H1, H2 and H3 GO: 290/290 imports resolve as `std::__1`, the HIDL ABI matches the image, and the gralloc handle layout matches. H4 passed on the pinned VANILLA image.
   - Cold build 1 min 42 s, cache 127 MB. No LineageOS tree needed.
   - Details: `docs/decisions/s2-hwc-build.md`. Build: `crownos-waydroid-hwc/ndk/`.
 - [x] S3 Platform: linux-cachyos kernel config check, plus the measurement scripts.
@@ -30,9 +30,9 @@ Ground rules for every agent:
 
 ### Runtime half (approved: nested crownpositor, zen kernel, runbook `spikes/run-wave0.sh`)
 - [ ] S1 runtime experiments (needs the user to run the runbook)
-- [ ] S2 overlay load test (needs the user to run the runbook)
+- [x] S2 overlay load and rendering test for the CrownOS HWC. See [P0 validation](p0-validation.md).
 - [ ] S3 baseline measurements (needs the user to run the runbook). The QEMU snapshot is deferred to E2.
-- [ ] S4 full-chain test on the RTX 4050. Deferred to E1, because it needs MUX dGPU mode. `root-steps.sh revert` added.
+- [~] S4 passed the Android graphics buffer and fence test on the RTX 4050. The full NVIDIA desktop session and recovery test remain open.
 
 ### Decisions
 - [x] D1: kernel after 7.3 is linux-cachyos-lts 6.18 (`docs/decisions/d1-kernel.md`).
@@ -65,7 +65,12 @@ Ground rules for every agent:
 - [x] Cross-repo fixes on lane branches: settings `cec9919`, pkgbuilds `10bb0fa`
 
 ## Wave 3: integration
-- [ ] E1 hardware end-to-end
+- [~] E1 hardware end-to-end. See [P0 validation](p0-validation.md) for the two test environments.
+  - [x] Install and update an APK, launch two apps, resize, use the keyboard and pointer, then stop Waydroid under nested crownpositor.
+  - [x] Check Rust Binder through 1 MiB on Arch Linux 7.3.8-arch1-1.
+  - [x] Check the loaded HWC against the bundle and verify separate app windows.
+  - [x] Render to an Android hardware buffer on NVIDIA Venus and on SwiftShader.
+  - [ ] Verify SurfaceFlinger, window presentation and render server recovery together on the NVIDIA desktop.
 - [ ] E2 ISO and QEMU install test
 - [x] E3 bench harness and process-monitor identity: crownos-android 035cfac, crownos-process-monitor 2f30c94 on android/bench; 45 + 96 tests
 

@@ -1,6 +1,6 @@
 # S2: building the Waydroid hwcomposer without a LineageOS tree
 
-Status: **decided for the build (H1–H3 GO); H4 still needs a runtime run**. Date: 2026-11-05.
+H1–H3 passed on 2026-11-05. The CrownOS fork passed H4 on 2026-12-20.
 Plan reference: `create-complete-production-grade-transient-sunbeam.md`, "Risks", item 2.
 
 ## Question
@@ -18,7 +18,7 @@ images, so that it is ABI-identical to the stock module?
 | H1 | The HWC compiles out of tree | **GO** | Builds unchanged from upstream `lineage-20` with `-Wall -Werror` and no warnings. A cold build, downloads included, takes 1 min 42 s; rebuilding the HWC takes 5.6 s. Two builds from different directories are bit-identical. |
 | H2 | Every undefined symbol resolves, with the correct namespace and versions | **GO** | All 290 of 290 imports resolve against the image libraries in vendor-namespace order, with 0 errors. 99 imports use `std::__1` and none use `__ndk1`. `DT_NEEDED` is identical to stock, in the same order. Rebuilt `vendor.waydroid.*` libraries match the image libraries: 8 of 8, with identical strong exports and 148 vtables/VTTs identical slot by slot. |
 | H3 | The gralloc handle layout matches the pinned image | **GO** | The image's minigbm `allocate()` stores 9 fields, and those offsets plus `sizeof` (35 ints) match the header in `static_assert`s. The built and stock HWC read identical handle offsets. |
-| H4 | The built .so loads and renders | **NEEDS-RUNTIME** | `root-steps.sh` and `runtime-test.sh` are ready (R1–R9 below). Nothing has been run here, because the rules forbid starting Waydroid. |
+| H4 | The built .so loads and renders | **GO** | The [nested Waydroid test](../p0-validation.md) confirmed the loaded module, its SHA-256 and two interactive app windows. |
 
 ## Evidence
 
@@ -203,7 +203,7 @@ It reads `cros_gralloc_driver::allocate` in `vendor.img:/lib64/libminigbm_grallo
     fds[0], strides[0], offsets[0] and format_modifier.
   - `get_buffer_metadata_cros`: `[0x54, 0x58, 0x78]`.
 
-### Runtime (H4), not run here
+### Original test for comparison with the stock module
 
 - **Install.** `spikes/s2-hwc-build/root-steps.sh` stops if the Waydroid rootfs is
   mounted. It saves the stock module, from `vendor.img` through `debugfs`, plus any
@@ -255,9 +255,8 @@ linking needs arm64 images (`WAYDROID_IMAGES`).
 
 ## Risks
 
-1. **H4 is unproven.** The ABI evidence is strong, but codegen still differs (clang
-   18 instead of clang 14), and HEAD carries 13 upstream HWC commits that the
-   pinned image never ran. Running `ce61fbc` alongside HEAD separates the two.
+1. The CrownOS fork passed the runtime test on the pinned VANILLA image.
+   The stock comparison above is a separate test for a change in toolchain or image.
 2. **The build is tied to one image pair.** It is valid for this vendor/system
    pair only. A Waydroid image update can change minigbm, the HIDL libraries or the
    VNDK. CrownOS pins its images, but every image bump must re-run `build.sh`, and

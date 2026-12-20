@@ -109,6 +109,7 @@ The udev rule tags `/dev/udmabuf` `uaccess`, so the server can back CPU-mappable
 
 | Branch | Status | Evidence |
 |---|---|---|
+| 620.85.02 (open module) | Android hardware buffer and native fence passed. Full desktop test pending. | [RTX 4050 test on Arch Linux 7.3.8](../../docs/p0-validation.md) |
 | 615 (615.78.08, open module) | **Tested branch.** The build is verified, and the driver has every required Vulkan extension. The runtime chain is pending V3 on the RTX 4050 in dGPU MUX mode | S4 on the dev laptop, kernel 7.2.9 |
 | 610 | Expected to work | lithaway recommends 610 |
 | 595 to 609 | Expected to work, untested by us | lithaway: 595.71+ |
