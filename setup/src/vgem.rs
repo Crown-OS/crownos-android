@@ -37,7 +37,7 @@ pub fn is_mount_line(line: &str) -> bool {
 }
 
 /// The device is named vgem; older kernels also name its driver vgem.
-fn is_vgem(drm_entry: &Path) -> bool {
+pub(crate) fn is_vgem(drm_entry: &Path) -> bool {
     ["device", "device/driver"].iter().any(|link| {
         std::fs::read_link(drm_entry.join(link))
             .is_ok_and(|target| target.file_name().is_some_and(|name| name == DRIVER))

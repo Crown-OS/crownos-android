@@ -80,7 +80,7 @@ impl Graphics {
     }
 }
 
-/// Every `cardN` under `sys/class/drm`, sorted by name.
+/// DRM cards in name order, excluding the fence-only vgem device.
 pub fn cards(sys: &Path) -> io::Result<Vec<DrmCard>> {
     let class = sys.join("class/drm");
     let entries = match std::fs::read_dir(&class) {
@@ -91,6 +91,7 @@ pub fn cards(sys: &Path) -> io::Result<Vec<DrmCard>> {
     let mut cards = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|name| is_card(name))
+        .filter(|name| !crate::vgem::is_vgem(&class.join(name)))
         .map(|name| read_card(&class, name))
         .collect::<io::Result<Vec<_>>>()?;
     cards.sort_by(|left, right| left.name.cmp(&right.name));
@@ -277,6 +278,22 @@ mod tests {
         boot_vga: None,
         render: Some("renderD130"),
     };
+
+    #[test]
+    fn a_vgem_device_with_the_faux_driver_cannot_render_android() -> io::Result<()> {
+        let sys = Scratch::new("faux-driver")?;
+        let device = sys.join("devices/faux/vgem");
+        let card = sys.join("class/drm/card0");
+        std::fs::create_dir_all(device.join("drm/renderD128"))?;
+        std::fs::write(device.join("uevent"), "DRIVER=faux_driver\n")?;
+        std::fs::create_dir_all(&card)?;
+        std::os::unix::fs::symlink(device, card.join("device"))?;
+        assert_eq!(
+            choose(&cards(&sys)?, no_venus).ok(),
+            Some(Graphics::SwiftShader)
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_mesa_gpu_runs_the_compositor_natively() {
