@@ -111,6 +111,9 @@ public final class DaemonSession implements PeerLink.Peer, DaemonCommand.Handler
         }
         installs.execute(() -> {
             InstallOutcome outcome = PackageInstall.install(InboxPolicy.INBOX + fileName);
+            if (!outcome.ok) {
+                AgentLog.warn("APK install failed: " + outcome.message);
+            }
             daemon.send(new DaemonEvent.InstallResult(command.path, outcome.ok, outcome.message));
         });
     }

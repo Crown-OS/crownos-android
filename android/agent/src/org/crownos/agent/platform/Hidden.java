@@ -72,6 +72,16 @@ public final class Hidden {
         return (Integer) field(receiver, fieldName);
     }
 
+    public static void addFlag(Object receiver, String fieldName, Class<?> owner, String flagName) {
+        try {
+            Field field = findField(receiver.getClass(), fieldName);
+            int flag = findField(owner, flagName).getInt(null);
+            field.setInt(receiver, field.getInt(receiver) | flag);
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            throw new HiddenApiException("cannot set " + flagName + " in " + fieldName, e);
+        }
+    }
+
     public static boolean booleanField(Object receiver, String fieldName) {
         return (Boolean) field(receiver, fieldName);
     }

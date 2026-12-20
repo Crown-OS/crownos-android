@@ -2,15 +2,17 @@ package org.crownos.agent.system;
 
 import android.content.IntentSender;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
-import android.system.Int64Ref;
 import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructStat;
 
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 import org.crownos.agent.platform.Hidden;
 import org.crownos.agent.platform.HiddenApiException;
@@ -58,46 +60,51 @@ public final class PackageInstall {
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setSize(size);
+            Hidden.addFlag(params, "installFlags", PackageManager.class, "INSTALL_REPLACE_EXISTING");
             sessionId = (Integer) Hidden.call(installer, "createSession",
                     Hidden.types(PackageInstaller.SessionParams.class, String.class, String.class, int.class),
                     params, Services.SHELL_PACKAGE, null, Services.USER_SYSTEM);
         } catch (HiddenApiException e) {
             return InstallOutcome.failed("cannot create an install session: " + e.getMessage());
         }
-        Object session = null;
-        try {
-            session = Hidden.call(installer, "openSession", Hidden.types(int.class), sessionId);
+        try (PackageInstaller.Session session = openSession(installer, sessionId)) {
             copy(session, apk, size);
             InstallStatusReceiver receiver = new InstallStatusReceiver();
             IntentSender statusSender = (IntentSender) Hidden.construct(IntentSender.class,
                     Hidden.types("android.content.IIntentSender"), receiver);
-            Hidden.call(session, "commit", Hidden.types(IntentSender.class, boolean.class), statusSender, false);
+            session.commit(statusSender);
             return receiver.await(COMMIT_WAIT_MINUTES);
-        } catch (HiddenApiException | ErrnoException | IOException | LinkageError e) {
+        } catch (IOException | RuntimeException | LinkageError e) {
             abandon(installer, sessionId);
             return InstallOutcome.failed("install session failed: " + e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             abandon(installer, sessionId);
             return InstallOutcome.failed("interrupted");
-        } finally {
-            closeSession(session);
         }
     }
 
-    /** Copies the APK into the session file in the kernel with sendfile. */
-    private static void copy(Object session, FileDescriptor apk, long size) throws ErrnoException, IOException {
-        ParcelFileDescriptor target = (ParcelFileDescriptor) Hidden.call(session, "openWrite",
-                Hidden.types(String.class, long.class, long.class), SESSION_FILE, 0L, size);
-        try {
-            Int64Ref offset = new Int64Ref(0);
-            while (offset.value < size) {
-                if (Os.sendfile(target.getFileDescriptor(), apk, offset, size - offset.value) == 0) {
+    private static PackageInstaller.Session openSession(Object installer, int sessionId) {
+        Object remote = Hidden.call(installer, "openSession", Hidden.types(int.class), sessionId);
+        return (PackageInstaller.Session) Hidden.construct(PackageInstaller.Session.class,
+                Hidden.types("android.content.pm.IPackageInstallerSession"), remote);
+    }
+
+    /** Android can return a FileBridge socket. The session stream writes its frame headers. */
+    private static void copy(PackageInstaller.Session session, FileDescriptor apk, long size) throws IOException {
+        try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(apk));
+                OutputStream output = session.openWrite(SESSION_FILE, 0L, size)) {
+            byte[] buffer = new byte[65536];
+            long remaining = size;
+            while (remaining > 0) {
+                int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+                if (count < 0) {
                     throw new IOException("the APK shrank while it was copied");
                 }
+                output.write(buffer, 0, count);
+                remaining -= count;
             }
-        } finally {
-            target.close();
+            session.fsync(output);
         }
     }
 
@@ -106,17 +113,6 @@ public final class PackageInstall {
             Hidden.call(installer, "abandonSession", Hidden.types(int.class), sessionId);
         } catch (HiddenApiException e) {
             AgentLog.warn("cannot abandon install session " + sessionId + ": " + e.getMessage());
-        }
-    }
-
-    private static void closeSession(Object session) {
-        if (session == null) {
-            return;
-        }
-        try {
-            Hidden.call(session, "close", Hidden.NO_TYPES);
-        } catch (HiddenApiException e) {
-            AgentLog.info("install session already closed: " + e.getMessage());
         }
     }
 
