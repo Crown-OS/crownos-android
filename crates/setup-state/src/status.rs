@@ -4,7 +4,11 @@ use serde::{Deserialize, Serialize};
 /// cannot ignore.
 pub const FORMAT: u32 = 1;
 
-/// Setup stages. The service probes the machine before it waits for the network.
+/// Setup stages. Setup reports them in this order: `Queued`, `Probing`,
+/// `WaitingForNetwork`, `Downloading`, `Verifying`, `Initializing`,
+/// `InstallingBundle`, then `Ready` or `Failed`. The variants keep their
+/// frozen order, because postcard sends a stage by its index in the
+/// `SetupProgress` event of contract 4. JSON sends its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
@@ -59,6 +63,10 @@ pub struct SetupStatus {
     /// One short line for the notification.
     pub message: String,
     pub failure: Option<Failure>,
+    /// When [`crate::store`] wrote the record. Appended to format 1, so a
+    /// file without it loads as `None`.
+    #[serde(default)]
+    pub updated_unix_ms: Option<u64>,
 }
 
 impl SetupStatus {
@@ -69,6 +77,7 @@ impl SetupStatus {
             percent: percent.map(|value| value.min(100)),
             message: message.into(),
             failure: None,
+            updated_unix_ms: None,
         }
     }
 
@@ -79,6 +88,7 @@ impl SetupStatus {
             percent: None,
             message: failure.detail.clone(),
             failure: Some(failure),
+            updated_unix_ms: None,
         }
     }
 }
@@ -92,14 +102,36 @@ mod tests {
   "stage": "downloading",
   "percent": 42,
   "message": "Downloading Android",
+  "failure": null,
+  "updated_unix_ms": 1764950400000
+}"#;
+
+    /// A record written before `updated_unix_ms` was appended.
+    const GOLDEN_WITHOUT_TIME: &str = r#"{
+  "format": 1,
+  "stage": "downloading",
+  "percent": 42,
+  "message": "Downloading Android",
   "failure": null
 }"#;
 
     #[test]
     fn matches_the_golden_record() -> Result<(), serde_json::Error> {
-        let status = SetupStatus::new(Stage::Downloading, Some(42), "Downloading Android");
+        let status = SetupStatus {
+            updated_unix_ms: Some(1_764_950_400_000),
+            ..SetupStatus::new(Stage::Downloading, Some(42), "Downloading Android")
+        };
         assert_eq!(serde_json::to_string_pretty(&status)?, GOLDEN);
         assert_eq!(serde_json::from_str::<SetupStatus>(GOLDEN)?, status);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_without_a_time_still_loads() -> Result<(), serde_json::Error> {
+        assert_eq!(
+            serde_json::from_str::<SetupStatus>(GOLDEN_WITHOUT_TIME)?,
+            SetupStatus::new(Stage::Downloading, Some(42), "Downloading Android")
+        );
         Ok(())
     }
 

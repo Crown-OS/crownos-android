@@ -7,6 +7,8 @@ use android_setup::commands::{enable, make_manifest, prepare_container, remove, 
 use android_setup::{Paths, StatusFile, SystemHost, util};
 
 const USAGE_EXIT: u8 = 2;
+/// Set by pkexec to the uid of the user who started it.
+const PKEXEC_CALLER: &str = "PKEXEC_UID";
 
 fn main() -> ExitCode {
     util::journal::init();
@@ -17,6 +19,10 @@ fn main() -> ExitCode {
             return ExitCode::from(USAGE_EXIT);
         }
     };
+    if std::env::var_os(PKEXEC_CALLER).is_some() && !command.is_allowed_through_pkexec() {
+        eprintln!("through pkexec, only `remove [--wipe-data]` and `enable` are allowed");
+        return ExitCode::from(USAGE_EXIT);
+    }
     match execute(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

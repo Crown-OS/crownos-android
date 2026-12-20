@@ -11,7 +11,7 @@ use bundle::{Arch, Flavor};
 use crownos_config::system::AndroidConfig;
 use setup_state::{FailureCode, Stage};
 
-use super::prepare_container;
+use super::{CONTAINER_UNIT, prepare_container};
 use crate::bundle_install::{self, shipped};
 use crate::host::Interrupted;
 use crate::images::{self, network::Backoff};
@@ -88,6 +88,7 @@ fn setup(
     let paths = context.paths;
     report(sink, Stage::Probing, None, "Checking this computer")?;
     let probe = probe::probe(paths, context.min_free_bytes)?;
+    stop_container(context.host)?;
     for firewall in &probe.firewall_conflicts {
         log::warn!("{firewall} is installed; its rules can cut Android off from the network");
     }
@@ -156,6 +157,15 @@ fn setup(
         _ => {}
     }
     report(sink, Stage::Ready, Some(100), "Android is ready")
+}
+
+/// Stops Waydroid's container for the rest of setup. `init -f` and `upgrade`
+/// restart a running container, which then mounts the overlay while setup
+/// rewrites it. The daemon starts no session while the pending marker exists,
+/// so the container stays stopped until setup ends.
+fn stop_container(host: &dyn Host) -> Result<(), SetupFailure> {
+    host.systemctl(&["stop", CONTAINER_UNIT])
+        .fail_with(FailureCode::Internal, Retryable::Yes)
 }
 
 fn report(

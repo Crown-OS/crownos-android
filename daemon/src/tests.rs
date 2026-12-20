@@ -44,8 +44,9 @@ impl Host for FakeHost {
     fn stop_session(&mut self, venus: bool) {
         self.record(format!("stop venus={venus}"));
     }
-    fn set_safe_mode(&mut self, enabled: bool) {
+    fn set_safe_mode(&mut self, enabled: bool) -> bool {
         self.record(format!("safe mode {enabled}"));
+        true
     }
     fn freeze(&mut self) {
         self.record("freeze");
@@ -61,6 +62,10 @@ impl Host for FakeHost {
     }
     fn launch_intent(&mut self, action: &str, uri: &str) {
         self.record(format!("intent {action} {uri}"));
+    }
+    fn launch_app(&mut self, package: &str) -> Result<(), String> {
+        self.record(format!("launch {package}"));
+        Ok(())
     }
     fn retry_setup(&mut self) {
         self.record("retry setup");

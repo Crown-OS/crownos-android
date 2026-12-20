@@ -6,7 +6,7 @@ import android.net.LocalSocket;
 import android.os.SystemClock;
 
 import java.io.IOException;
-import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 
 import org.crownos.agent.util.AgentLog;
 import org.crownos.agent.util.Loop;
@@ -16,8 +16,9 @@ import org.crownos.agent.wire.RecordSink;
 import org.crownos.agent.wire.WireCodec;
 
 /**
- * Serves one listening socket: admits peers by SO_PEERCRED uid, keeps the newest connection, sends
- * Hello first and closes a peer whose Hello carries another wire version. Records reach the
+ * Serves one listening socket: admits peers by SO_PEERCRED, sends Hello first and closes a peer whose
+ * Hello carries another wire version. A new peer replaces one that has not finished its Hello, but
+ * never one that has, so no other process can take over a connected link. Records reach the
  * {@link Peer} on the agent loop.
  */
 public final class PeerLink implements RecordSink {
@@ -34,7 +35,7 @@ public final class PeerLink implements RecordSink {
 
     private final String name;
     private final LocalServerSocket server;
-    private final IntPredicate admitsUid;
+    private final Predicate<Credentials> admits;
     private final String bundle;
     private final Loop loop;
     private Peer peer;
@@ -59,10 +60,10 @@ public final class PeerLink implements RecordSink {
         }
     };
 
-    public PeerLink(String name, LocalServerSocket server, IntPredicate admitsUid, String bundle, Loop loop) {
+    public PeerLink(String name, LocalServerSocket server, Predicate<Credentials> admits, String bundle, Loop loop) {
         this.name = name;
         this.server = server;
-        this.admitsUid = admitsUid;
+        this.admits = admits;
         this.bundle = bundle;
         this.loop = loop;
     }
@@ -85,8 +86,9 @@ public final class PeerLink implements RecordSink {
             try {
                 LocalSocket socket = server.accept();
                 Credentials peerCredentials = socket.getPeerCredentials();
-                if (!admitsUid.test(peerCredentials.getUid())) {
-                    AgentLog.warn(name + ": refused a peer with uid " + peerCredentials.getUid());
+                if (!admits.test(peerCredentials)) {
+                    AgentLog.warn(name + ": refused a peer with uid " + peerCredentials.getUid() + ", pid "
+                            + peerCredentials.getPid());
                     socket.close();
                     continue;
                 }
@@ -99,6 +101,11 @@ public final class PeerLink implements RecordSink {
     }
 
     private void adopt(LocalSocket socket) {
+        if (handshaken) {
+            AgentLog.warn(name + ": refused a second peer while one is connected");
+            closeQuietly(socket);
+            return;
+        }
         Connection previous = current;
         handshaken = false;
         Connection connection = new Connection(name, socket, receiver);
@@ -129,6 +136,14 @@ public final class PeerLink implements RecordSink {
         if (!peer.onRecord(record)) {
             AgentLog.warn(name + String.format(": record type 0x%04x does not belong on this socket", record.type()));
             connection.close();
+        }
+    }
+
+    private void closeQuietly(LocalSocket socket) {
+        try {
+            socket.close();
+        } catch (IOException e) {
+            AgentLog.warn(name + ": cannot close a refused peer: " + e.getMessage());
         }
     }
 }

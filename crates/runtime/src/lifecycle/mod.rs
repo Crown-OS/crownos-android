@@ -27,8 +27,17 @@ use phase::{AfterStop, Boot, BootStage, Link, Phase, Run};
 
 /// Android must report `Ready` this long after a boot starts.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(120);
+/// The first boot after setup builds Android's caches, so it gets longer
+/// before it counts as hung and turns on safe mode for the whole bundle.
+pub const WARM_UP_READY_TIMEOUT: Duration = Duration::from_secs(300);
 /// A running Android whose agent stays away this long is stopped.
 pub const AGENT_RECONNECT_GRACE: Duration = Duration::from_secs(30);
+/// How long Android gets to shut down after `Shutdown`, before its session
+/// stops. The agent's `am shutdown` itself waits up to 3 s.
+pub const AGENT_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
+/// Why an install fails in safe mode while the agent is away.
+const INSTALL_NEEDS_AGENT: &str =
+    "Apps cannot be installed while Android runs in safe mode without its agent.";
 /// Boots in a row without `Ready` that turn on safe mode.
 pub const FAILED_BOOTS_FOR_SAFE_MODE: u32 = 3;
 
@@ -76,7 +85,7 @@ impl Lifecycle {
             Phase::Booting(_) => RuntimeState::Starting,
             Phase::Running(run) if run.safe_mode => RuntimeState::SafeMode,
             Phase::Running(_) => RuntimeState::Running,
-            Phase::Stopping(_) => RuntimeState::Stopping,
+            Phase::ShuttingDown { .. } | Phase::Stopping(_) => RuntimeState::Stopping,
             Phase::Refused { .. } => RuntimeState::Unsupported,
             Phase::Stopped => match self.installation {
                 Installation::NotInstalled => RuntimeState::NotInstalled,
@@ -122,7 +131,7 @@ impl Lifecycle {
     pub fn is_active(&self) -> bool {
         matches!(
             self.phase,
-            Phase::Booting(_) | Phase::Running(_) | Phase::Stopping(_)
+            Phase::Booting(_) | Phase::Running(_) | Phase::ShuttingDown { .. } | Phase::Stopping(_)
         )
     }
 
@@ -153,16 +162,18 @@ impl Lifecycle {
         match &self.phase {
             Phase::Booting(boot) => Some(boot.deadline),
             Phase::Running(run) => {
-                let lost = match run.link {
-                    Link::Lost { since } => Some(since + AGENT_RECONNECT_GRACE),
-                    Link::Up | Link::Handshake | Link::AwaitReady => None,
-                };
+                let lost = run
+                    .link
+                    .lost_since()
+                    .filter(|_| !run.safe_mode)
+                    .map(|since| since + AGENT_RECONNECT_GRACE);
                 let gsf = run.gsf_wait.map(|wait| wait.next_query.min(wait.until));
                 let idle = (run.link == Link::Up)
                     .then(|| self.idle.next_wakeup())
                     .flatten();
                 [lost, gsf, idle].into_iter().flatten().min()
             }
+            Phase::ShuttingDown { deadline, .. } => Some(*deadline),
             _ => None,
         }
     }
@@ -180,7 +191,7 @@ impl Lifecycle {
         if self.installed().is_none() {
             self.errands.clear();
             if matches!(self.phase, Phase::Booting(_) | Phase::Running(_)) {
-                self.begin_stop(AfterStop::Rest);
+                self.begin_stop(AfterStop::Rest, now);
             } else if matches!(self.phase, Phase::Refused { .. }) {
                 self.phase = Phase::Stopped;
             }
@@ -233,19 +244,15 @@ impl Lifecycle {
             });
         }
         match &mut self.phase {
-            Phase::Running(run) if run.link == Link::Up => {
+            Phase::Running(run) => {
                 run.served_errands = true;
-                if self.idle.is_armed() {
+                if run.link == Link::Up && self.idle.is_armed() {
                     self.idle.arm(now);
                 }
-                self.effects.push(Effect::Perform(errand));
+                self.dispatch(errand);
                 LaunchOutcome::Opening
             }
-            Phase::Running(_) => {
-                self.errands.push(errand);
-                LaunchOutcome::Opening
-            }
-            Phase::Booting(_) | Phase::Stopping(_) => {
+            Phase::Booting(_) | Phase::ShuttingDown { .. } | Phase::Stopping(_) => {
                 self.errands.push(errand);
                 LaunchOutcome::Starting
             }
@@ -257,25 +264,41 @@ impl Lifecycle {
         }
     }
 
-    pub fn stop(&mut self, reason: StopReason) {
-        if !matches!(self.phase, Phase::Booting(_) | Phase::Running(_)) {
-            return;
+    /// Stops Android. Work queued while it was already stopping is
+    /// refused, so it does not boot Android again.
+    pub fn stop(&mut self, reason: StopReason, now: Instant) {
+        match &mut self.phase {
+            Phase::Booting(_) | Phase::Running(_) => {
+                log::info!("stopping Android: {reason:?}");
+                self.fail_errands("Android was stopped");
+                self.begin_stop(AfterStop::Rest, now);
+            }
+            Phase::ShuttingDown { after, .. } | Phase::Stopping(after) => {
+                *after = AfterStop::Rest;
+                self.fail_errands("Android was stopped");
+            }
+            Phase::Stopped | Phase::Refused { .. } => {}
         }
-        log::info!("stopping Android: {reason:?}");
-        self.fail_errands("Android was stopped");
-        self.begin_stop(AfterStop::Rest);
     }
 
-    /// The host worker started the container and the session unit.
-    pub fn session_started(&mut self) {
-        if let Phase::Booting(boot) = &mut self.phase
-            && boot.stage == BootStage::Session
-        {
+    /// The host worker started the container and the session unit. Safe
+    /// mode does not wait for the agent's `Ready`, because the agent may be
+    /// the part that fails.
+    pub fn session_started(&mut self, now: Instant) {
+        let Phase::Booting(boot) = &mut self.phase else {
+            return;
+        };
+        if boot.stage != BootStage::Session {
+            return;
+        }
+        if boot.safe_mode {
+            self.run_safe_mode_without_agent(now);
+        } else {
             boot.stage = BootStage::Agent;
         }
     }
 
-    pub fn session_failed(&mut self, failure: BootFailure) {
+    pub fn session_failed(&mut self, failure: BootFailure, now: Instant) {
         if !matches!(self.phase, Phase::Booting(_)) {
             return;
         }
@@ -287,7 +310,7 @@ impl Lifecycle {
                 self.phase = Phase::Refused { message };
                 self.effects.push(Effect::StatusChanged);
             }
-            BootFailure::Host(reason) => self.boot_failed(reason),
+            BootFailure::Host(reason) => self.host_failed(reason, now),
         }
     }
 
@@ -314,8 +337,11 @@ impl Lifecycle {
             Phase::Booting(boot) if boot.stage == BootStage::Agent => {
                 boot.stage = BootStage::Handshake;
             }
-            Phase::Running(run) if matches!(run.link, Link::Lost { .. }) => {
-                run.link = Link::Handshake;
+            Phase::Running(run) => {
+                let Link::Lost { since } = run.link else {
+                    return;
+                };
+                run.link = Link::Handshake { lost_since: since };
             }
             _ => return,
         }
@@ -338,7 +364,13 @@ impl Lifecycle {
             }
             Phase::Running(run) if !matches!(run.link, Link::Lost { .. }) => {
                 log::warn!("lost the agent connection");
-                run.link = Link::Lost { since: now };
+                run.link = Link::Lost {
+                    since: run.link.lost_since().unwrap_or(now),
+                };
+            }
+            Phase::ShuttingDown { after, .. } => {
+                let after = *after;
+                self.finish_stop(after);
             }
             _ => {}
         }
@@ -361,16 +393,20 @@ impl Lifecycle {
     pub fn tick(&mut self, now: Instant) {
         match &mut self.phase {
             Phase::Booting(boot) if now >= boot.deadline => {
-                self.trigger_safe_mode("Android did not finish starting within two minutes.");
+                if boot.stage == BootStage::Session {
+                    self.host_failed("The Android session did not start in time.".into(), now);
+                } else {
+                    self.trigger_safe_mode("Android did not finish starting in time.", now);
+                }
             }
             Phase::Running(run) => {
-                if let Link::Lost { since } = run.link {
-                    if now >= since + AGENT_RECONNECT_GRACE {
+                if let Some(since) = run.link.lost_since() {
+                    if !run.safe_mode && now >= since + AGENT_RECONNECT_GRACE {
                         self.report(Milestone::BootFailed {
                             reason: "Android stopped responding.".into(),
                         });
                         self.fail_errands("Android stopped responding.");
-                        self.begin_stop(AfterStop::Rest);
+                        self.begin_stop(AfterStop::Rest, now);
                     }
                     return;
                 }
@@ -379,6 +415,11 @@ impl Lifecycle {
                 }
                 self.poll_gsf_wait(now);
                 self.poll_idle(now);
+            }
+            Phase::ShuttingDown { after, deadline } if now >= *deadline => {
+                log::info!("Android did not shut down in time, stopping its session");
+                let after = *after;
+                self.finish_stop(after);
             }
             _ => {}
         }
@@ -390,15 +431,20 @@ impl Lifecycle {
             IdleStep::Query => self.send(Record::QueryKeepAlive),
             IdleStep::Stop => {
                 log::info!("no Android window for the idle timeout, stopping");
-                self.begin_stop(AfterStop::Rest);
+                self.begin_stop(AfterStop::Rest, now);
             }
         }
     }
 
     fn begin_boot(&mut self, now: Instant, safe_mode: bool) {
         let safe_mode = safe_mode || self.persisted.safe_mode_bundle.is_some();
+        let ready_timeout = if self.is_warming_up() {
+            WARM_UP_READY_TIMEOUT
+        } else {
+            READY_TIMEOUT
+        };
         self.phase = Phase::Booting(Boot {
-            deadline: now + READY_TIMEOUT,
+            deadline: now + ready_timeout,
             stage: BootStage::Session,
             safe_mode,
         });
@@ -410,19 +456,31 @@ impl Lifecycle {
         self.effects.push(Effect::StatusChanged);
     }
 
-    fn begin_stop(&mut self, after: AfterStop) {
+    /// Asks a connected agent to shut Android down first, so its session
+    /// does not stop under a running `am shutdown`.
+    fn begin_stop(&mut self, after: AfterStop, now: Instant) {
         let link_up = match &self.phase {
             Phase::Running(run) => run.link == Link::Up,
             Phase::Booting(boot) => boot.stage == BootStage::Ready,
             _ => false,
         };
-        if link_up {
-            self.send(Record::Shutdown);
-        }
-        self.effects.push(Effect::DropAgent);
         self.effects.push(Effect::ReleaseSleepInhibitor);
         self.idle.disarm();
         self.tasks.clear();
+        if link_up {
+            self.send(Record::Shutdown);
+            self.phase = Phase::ShuttingDown {
+                after,
+                deadline: now + AGENT_SHUTDOWN_GRACE,
+            };
+            self.effects.push(Effect::StatusChanged);
+        } else {
+            self.finish_stop(after);
+        }
+    }
+
+    fn finish_stop(&mut self, after: AfterStop) {
+        self.effects.push(Effect::DropAgent);
         self.phase = Phase::Stopping(after);
         let venus = self.venus();
         self.effects.push(Effect::StopSession { venus });
@@ -459,6 +517,26 @@ impl Lifecycle {
                     }
                 }
             }
+        }
+    }
+
+    /// Hands `errand` to the agent while it is up. In safe mode without the
+    /// agent, Waydroid opens apps and links itself. Otherwise the errand
+    /// waits for the agent.
+    fn dispatch(&mut self, errand: Errand) {
+        match &self.phase {
+            Phase::Running(run) if run.link == Link::Up => {
+                self.effects.push(Effect::Perform(errand));
+            }
+            Phase::Running(run) if run.safe_mode => match errand {
+                Errand::Install { guest_path } => self.report(Milestone::InstallFinished {
+                    path: guest_path,
+                    ok: false,
+                    message: INSTALL_NEEDS_AGENT.to_owned(),
+                }),
+                other => self.effects.push(Effect::PerformThroughWaydroid(other)),
+            },
+            _ => self.errands.push(errand),
         }
     }
 

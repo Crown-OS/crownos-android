@@ -9,10 +9,11 @@ use setup_state::{SetupStatus, Stage};
 use super::SETUP_UNIT;
 use crate::{Host, Paths, android_ron};
 
-/// Turns Android apps on, queues setup and starts it without waiting.
+/// Turns Android apps on, queues setup and starts it without waiting. The
+/// marker and `setup.json` come before `android.ron`, so the daemon never
+/// sees Android apps enabled with no setup queued.
 pub fn enable(paths: &Paths, host: &dyn Host) -> anyhow::Result<()> {
     let config = enabled(android_ron::load(&paths.android_ron())?);
-    android_ron::save(&paths.android_ron(), &config)?;
     let marker = paths.pending_marker();
     if let Some(parent) = marker.parent() {
         fs::create_dir_all(parent)?;
@@ -22,6 +23,7 @@ pub fn enable(paths: &Paths, host: &dyn Host) -> anyhow::Result<()> {
         &paths.status(),
         &SetupStatus::new(Stage::Queued, None, "Waiting to set up Android"),
     )?;
+    android_ron::save(&paths.android_ron(), &config)?;
     if let Err(error) = host.systemctl(&["enable", SETUP_UNIT]) {
         log::warn!("could not enable {SETUP_UNIT}: {error:#}");
     }

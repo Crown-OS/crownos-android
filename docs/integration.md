@@ -14,31 +14,31 @@ Done on 2026-11-05:
 
 Still open:
 - **Lockfiles.** Refresh the Cargo.lock files of the existing repos after the merges. Review the installer's lock refresh commit `2991783`, which may reflect the user's uncommitted crownui working copy.
-- **Handlers.** Optionally make `crown-android-handler.desktop` (APK) and `crown-android-market-handler.desktop` (market links) the defaults in the ISO's `mimeapps.list`.
-- **Venus release asset.** Upload `~/.cache/crownos-android/venus/dist/crownos-android-venus-2026.11.0.tar.zst` as release `venus-2026.11.0` on Crown-OS/crownos-android. The PKGBUILD pins its sha256 and commit `fce7d14`.
-- **Spike script.** `spikes/s4-venus/runtime-test.sh` still names the unit `crownos-venus.service`; use `crownos-android-render.service` when running it.
+- **Handlers.** Done in crownos-iso `60b666e`: `crown-android-handler.desktop` (APK) and `crown-android-market-handler.desktop` (market links) are the defaults in the ISO's `mimeapps.list`.
+- **Venus release asset.** Upload `~/.cache/crownos-android/venus/dist/crownos-android-venus-2026.11.0.tar.zst` as release `venus-2026.11.0` on Crown-OS/crownos-android. `packaging/PKGBUILD` pins its sha256.
+- **Spike script.** Done in `60d1835`: `spikes/s4-venus/runtime-test.sh` uses `crownos-android-render.service`.
 
 ## User, when merging into their own repos
 - crownpositor: `clippy -D warnings` fails on 93 warnings that already exist on `main` (none on lines the compositor lane changed; five of the files carry uncommitted user edits). Decide whether to clean them up before or after merging `android/compositor`.
 - **crownos-config.** The `android/base` branch, carrying the android section and `android.ron`, must be merged with the uncommitted clock and lock-transition work in `/e/CrownOS/crownos-config`.
   - Settings and crownpositor build against both.
 - **Settings in the lane layout.** Settings only builds in the lane layout through an overlay, because its `crownpositor` dependency points at `/e`'s uncommitted lockscreen code.
-- **Windows migration assistant.** `windows-migration-assistant/src/oobe.rs` needs `android_apps`, and it is already missing `ai_features`. That repo has no commits, so no lane could touch it.
+- **Windows migration assistant.** Done in migration-assistant `fc25372` and `a2f8e60`.
 - **Rust toolchain.** The rustup `stable` toolchain is half-installed ("missing manifest"). Lanes pinned `1.97-x86_64-unknown-linux-gnu`. Repair it with `rustup toolchain install stable --force` when convenient.
 
 - crownos-process-monitor's `docs/conventions.md` says "Never commit"; the bench lane committed `2f30c94` on its own branch `android/bench` only, per the lane rules.
 
-- Stage enum docs in `crates/setup-state` list WaitingForNetwork before Probing; setup reports Probing first. Reorder the doc at merge (no wire change: stages are names).
+- Stage enum docs in `crates/setup-state` list WaitingForNetwork before Probing; setup reports Probing first. Done in `494b518`: the doc gives the real order. The variants keep their order, because postcard sends a stage by its index in `SetupProgress`, so a reorder would change the wire.
 
 ## Measurement gaps (bench reports "not measured")
-- Setup duration: `setup.json` carries no timestamps. Either add `updated_unix_ms` to `SetupStatus` (contract 5, appended field) or let the bench time stage changes itself.
+- Setup duration: `setup.json` carries no timestamps. `updated_unix_ms` is now appended to `SetupStatus` (contract 5), and `setup_state::store` sets it on each write (`474d9a1`). The bench can read it next.
 - Frames, resize and raise latency: need Perfetto inside Android, tracing spans in crownpositor and wp_presentation instrumentation in the HWC.
 
 ## Release
-- **Artifacts.** Publish crownos-android and crownos-android-venus, plus `bundle-<version>.tar.zst` with `manifest.json` and `manifest.json.minisig` at its root, from the crownos-android release. Then update the PKGBUILD commit pins.
+- **Artifacts.** Publish crownos-android and crownos-android-venus, plus `bundle-<version>.tar.zst` with `manifest.json` and `manifest.json.minisig` at its root, from the crownos-android release. `packaging/PKGBUILD` (ported from crownos-pkgbuilds `10bb0fa`, `3f68ffe` and `9349b9c`) builds both split packages from the tagged checkout and takes the bundle from the `v<pkgver>` release, so upload the bundle before the package job runs. crownos-android has no package workflow yet.
 - **Signing key.** Generate the release minisign key, replacing the dev key in `setup/src/keys.rs` and its test fixture. The dev secret is `~/.cache/crownos-android/keys/crownos-android-dev.key`; it is for development only.
-- **CI.** Decide whether CI runs `install-test.sh --android`, which needs e2fsprogs.
-- **ISO size.** `crownos-android-venus` pulls `nvidia-utils` into the offline mirror, which makes the ISO bigger.
+- **CI.** Decide whether CI runs `install-test.sh --android`. It needs e2fsprogs, btrfs-progs and util-linux.
+- **ISO size.** Resolved: `nvidia-utils` is already in `drivers.list`, so `crownos-android-venus` adds no NVIDIA packages to the offline mirror.
 
 ## Behaviour to confirm with the user
 - Back on an app's first screen closes its window but keeps the app alive in Android ("parked"); launching it again restores it where it was. Closing with the window's close button ends the task.

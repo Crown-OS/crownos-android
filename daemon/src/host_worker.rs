@@ -14,12 +14,15 @@ use crate::notice::{Notice, Notifier};
 pub trait Host: Send {
     fn start_session(&mut self, venus: bool) -> Result<(), BootFailure>;
     fn stop_session(&mut self, venus: bool);
-    fn set_safe_mode(&mut self, enabled: bool);
+    /// Sets the safe mode prop and answers whether Android confirmed it.
+    fn set_safe_mode(&mut self, enabled: bool) -> bool;
     fn freeze(&mut self);
     fn thaw(&mut self, venus: bool);
     fn hold_sleep_inhibitor(&mut self, notifier: &Notifier);
     fn release_sleep_inhibitor(&mut self);
     fn launch_intent(&mut self, action: &str, uri: &str);
+    /// `waydroid app launch`, for safe mode without the agent.
+    fn launch_app(&mut self, package: &str) -> Result<(), String>;
     fn retry_setup(&mut self);
 }
 
@@ -33,6 +36,7 @@ pub enum Job {
     HoldSleepInhibitor,
     ReleaseSleepInhibitor,
     LaunchIntent { action: &'static str, uri: String },
+    LaunchApp { package: String },
     RetrySetup,
 }
 
@@ -81,12 +85,19 @@ fn run(host: &mut dyn Host, job: Job, notifier: &Notifier) -> Option<Notice> {
             host.stop_session(venus);
             return Some(Notice::SessionStopped);
         }
-        Job::SetSafeMode(enabled) => host.set_safe_mode(enabled),
+        Job::SetSafeMode(enabled) => {
+            let verified = host.set_safe_mode(enabled);
+            return Some(Notice::SafeModeSet { enabled, verified });
+        }
         Job::Freeze => host.freeze(),
         Job::Thaw { venus } => host.thaw(venus),
         Job::HoldSleepInhibitor => host.hold_sleep_inhibitor(notifier),
         Job::ReleaseSleepInhibitor => host.release_sleep_inhibitor(),
         Job::LaunchIntent { action, uri } => host.launch_intent(action, &uri),
+        Job::LaunchApp { package } => {
+            let result = host.launch_app(&package);
+            return Some(Notice::AppLaunched { package, result });
+        }
         Job::RetrySetup => host.retry_setup(),
     }
     None

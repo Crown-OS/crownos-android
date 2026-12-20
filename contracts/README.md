@@ -8,7 +8,7 @@ Every lane builds against these contracts and nothing else. A contract changes o
 | 2 | HWC ⇄ agent records | frozen v1 | `crates/agent-wire` and `agent-wire-vectors.txt` |
 | 3 | daemon ⇄ agent records | frozen v1 | `crates/agent-wire` and `agent-wire-vectors.txt` |
 | 4 | `crownos-android` crownos-ipc service | frozen v1 (install_package, open_uri, open_app_settings appended at integration) | `crates/android-protocol` |
-| 5 | `setup.json` | frozen v1 | `crates/setup-state` |
+| 5 | `setup.json` | frozen v1 (`updated_unix_ms` appended) | `crates/setup-state` |
 | 6 | `android.ron` (system and user) | frozen v1 | `crownos-config` branch `android/base`: `system/android.rs`, `schema/android.rs` |
 | 7 | crownotify progress notifications | frozen v1 | below; the notify lane adds it to `crownotify/src/proto.rs` |
 | 8 | overlay bundle manifest | frozen v1 | `crates/bundle` (`Manifest`) |
@@ -123,8 +123,11 @@ The D-Bus `Notify` path keeps reading the `value` hint as percent. Lane L7 also 
 | `/var/lib/crownos/android/` | root | `pending`, `setup.json`, `staging/`, `images/<system>-<vendor>/`, `bundles/<version>/` |
 | `~/.local/share/crownos/android/` | user | `XDG_DATA_HOME` of the Waydroid session, with `waydroid` symlinked to `~/.local/share/waydroid` |
 | `$XDG_RUNTIME_DIR/crownos/android-wayland.sock` | user | security-context socket handed to Waydroid as `WAYLAND_DISPLAY` |
-| `/dev/socket/crown_agent` | container | HWC ⇄ agent, mode 0660 root:system |
-| `/data/crownos/agent.sock` | container | daemon ⇄ agent, mode 0600 owned by the host user's uid |
+| `/dev/socket/crown_agent` | container | HWC ⇄ agent, mode 0660 system:graphics |
+| `/data/crownos/` | root:root, 0711 | made by the agent and by setup. Nobody else can add or replace a name in it |
+| `/data/crownos/agent.sock` | host user | daemon ⇄ agent, mode 0600 |
+| `/data/crownos/inbox/` | host user, 0700 | APKs that `crown-android install` copies in for the agent |
+| `/data/crownos/venus/` | host user, 0711 | `venus.sock`, Venus tier only. Setup and the render server make it; the agent never touches it |
 
 ### Polkit actions
 - `50-crownos-android.rules` grants `org.freedesktop.systemd1.manage-units`, start and stop only, for `waydroid-container.service` and `crownos-android-setup.service`, to active local sessions, with no password. The daemon and "Try again" use it.

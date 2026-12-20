@@ -155,14 +155,23 @@ pub fn measure(
         },
         context_switches_per_second: hundredths(switches as f64 / elapsed),
         wakeups: match tally {
-            Ok(tally) => Wakeups::Counted {
-                android: tally.tracked,
-                android_per_second: hundredths(tally.tracked as f64 / elapsed),
-                system_per_second: hundredths(tally.total as f64 / elapsed),
-            },
+            Ok(tally) => Wakeups::counted(&tally, sample),
             Err(reason) => Wakeups::Skipped(reason),
         },
     })
+}
+
+impl Wakeups {
+    /// perf records for `sample` exactly. The whole measurement also
+    /// takes perf's start and stop, which must not dilute the rate.
+    fn counted(tally: &WakeupTally, sample: Duration) -> Self {
+        let seconds = sample.as_secs_f64();
+        Self::Counted {
+            android: tally.tracked,
+            android_per_second: hundredths(tally.tracked as f64 / seconds),
+            system_per_second: hundredths(tally.total as f64 / seconds),
+        }
+    }
 }
 
 fn ticks(host: &Host, pid: Pid) -> Option<u64> {
@@ -251,6 +260,24 @@ impl Report for Idle {
 mod tests {
     use super::*;
     use crate::host::fake::FakeHost;
+
+    #[test]
+    fn the_wakeup_rate_divides_by_the_recorded_span() {
+        let tally = WakeupTally {
+            total: 500,
+            tracked: 100,
+        };
+        let Wakeups::Counted {
+            android_per_second,
+            system_per_second,
+            ..
+        } = Wakeups::counted(&tally, Duration::from_secs(10))
+        else {
+            panic!("counted wakeups");
+        };
+        assert_eq!(android_per_second, 10.0);
+        assert_eq!(system_per_second, 50.0);
+    }
 
     #[test]
     fn samples_the_payload_without_root() -> anyhow::Result<()> {

@@ -43,6 +43,15 @@ public final class PolicyTest {
                 "/data/crownos/inbox/sub/app.apk", "app\u0000.apk", "app\n.apk", new String(new char[256]).replace(
                         '\u0000', 'a')));
 
+        runner.test("policy: only the host user's process outside the container drives the agent", () -> {
+            int hostUid = 1000;
+            Check.isTrue(DaemonPeerPolicy.admits(hostUid, DaemonPeerPolicy.PID_OUTSIDE_THE_CONTAINER, hostUid),
+                    "the daemon on the host");
+            Check.isTrue(!DaemonPeerPolicy.admits(hostUid, 412, hostUid), "system_server with the same uid");
+            Check.isTrue(!DaemonPeerPolicy.admits(1001, DaemonPeerPolicy.PID_OUTSIDE_THE_CONTAINER, hostUid),
+                    "another host user");
+        });
+
         runner.test("policy: package names follow the package parser", () -> {
             Check.isTrue(PackageNames.isValid("com.whatsapp"), "two segments");
             Check.isTrue(PackageNames.isValid("org.crownos.android.home_2"), "digits and underscores");

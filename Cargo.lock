@@ -460,6 +460,7 @@ dependencies = [
  "crownos-android-protocol",
  "crownos-android-runtime",
  "crownos-ipc",
+ "rustix",
 ]
 
 [[package]]

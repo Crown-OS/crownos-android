@@ -89,9 +89,9 @@ virgl_test_server --venus --no-virgl --multi-clients \
 ```
 
 - **Socket path.** It is the host side of `venus::SOCKET_GUEST`, because Waydroid binds `~/.local/share/waydroid/data` as Android's `/data`. The server makes the socket 0777, so app uids can connect. On the host it sits under the user's 0700 home.
-- **Socket dir.** `ExecStartPre` creates `data/crownos/venus` with mode 0711.
-  - This works when the desktop user owns `data`, which is the case for uid 1000, Android's `system`.
-  - For any other uid, Android owns `data`. Root must then create `data/crownos` and `data/crownos/venus`, mode 0711, owned by the desktop user. That belongs in the setup service's `prepare-container` step.
+- **Socket dir.** `data/crownos` is root:root 0711. `data/crownos/venus` is the desktop user's, mode 0711.
+  - Setup's `prepare-container` step creates both for each user with Android data, before each container start. The agent sets the owner and mode of `data/crownos` again at each boot, and never touches `venus`.
+  - `ExecStartPre` runs `mkdir -p` on `data/crownos/venus`. It changes nothing when setup made the directory. It can make the directory itself only while the desktop user can write the parent, for example before the agent first ran.
 - **ICD.** `VK_DRIVER_FILES` pins the NVIDIA ICD, so lavapipe never becomes device 0.
 - **`--no-virgl`.** This flag skips host EGL/GL. The forks run without it. If the runtime test fails at the render server, drop it first.
 - **Lifecycle.** The unit has `Restart=on-failure` and no `[Install]`. `crown-androidd` starts it before the session, stops it with the runtime, and restarts it after resume.
@@ -126,7 +126,6 @@ The udev rule tags `/dev/udmabuf` `uaccess`, so the server can back CPU-mappable
      | sort -u | wc -l
    ```
 3. **Runtime.** Run `spikes/s4-venus/runtime-test.sh` inside an NVIDIA-only crownpositor session, with this package installed.
-   - The script predates the package and calls the unit `crownos-venus.service`. Substitute `crownos-android-render.service`.
    - Every check must pass: SF GLES on ANGLE/Venus, HWUI `Pipeline=Skia (Vulkan)`, the dma-buf reaching crownpositor, fences, and recovery after a render server restart.
 4. **Record.** Add a row to the table above. A failing branch at or above the minimum needs a code change in `crates/venus`: raise `MIN_DRIVER_MAJOR`, or reject the branch explicitly.
 

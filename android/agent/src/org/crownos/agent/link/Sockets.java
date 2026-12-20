@@ -12,6 +12,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.crownos.agent.system.DirectoryHandle;
+
 /** Listening sockets: the one init creates for the HWC, and the filesystem socket for the daemon. */
 public final class Sockets {
     /** Leaves only owner read and write on a socket file as bind creates it: mode 0600. */
@@ -40,11 +42,13 @@ public final class Sockets {
     }
 
     /**
-     * Binds a stream socket at {@code path} with mode 0600, owned by {@code uid}:{@code gid}. The mode
-     * comes from the umask at bind time and the owner from lchown, so a swapped-in symlink is never
-     * followed.
+     * Binds a stream socket named {@code name} in {@code directory} with mode 0600, owned by
+     * {@code uid}:{@code gid}. The socket path resolves through the directory's descriptor, the mode
+     * comes from the umask at bind time and the owner from lchown, so no symlink is ever followed.
      */
-    public static synchronized LocalServerSocket ownedBy(String path, int uid, int gid) throws IOException {
+    public static synchronized LocalServerSocket ownedBy(DirectoryHandle directory, String name, int uid, int gid)
+            throws IOException {
+        String path = directory.pathOf(name);
         try {
             removeStale(path);
             LocalSocket binding = new LocalSocket(LocalSocket.SOCKET_STREAM);
@@ -58,7 +62,7 @@ public final class Sockets {
             KEEP_OPEN.add(binding);
             return new LocalServerSocket(binding.getFileDescriptor());
         } catch (ErrnoException e) {
-            throw new IOException("cannot create " + path + ": " + e.getMessage(), e);
+            throw new IOException("cannot create " + name + ": " + e.getMessage(), e);
         }
     }
 

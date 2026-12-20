@@ -4,6 +4,7 @@ import org.crownos.agent.keepalive.KeepAliveProbe;
 import org.crownos.agent.policy.InboxPolicy;
 import org.crownos.agent.policy.UriPolicy;
 import org.crownos.agent.system.GsfId;
+import org.crownos.agent.system.HostUser;
 import org.crownos.agent.system.InstallOutcome;
 import org.crownos.agent.system.PackageInstall;
 import org.crownos.agent.system.ShutdownPreparation;
@@ -23,15 +24,17 @@ public final class DaemonSession implements PeerLink.Peer, DaemonCommand.Handler
     private final TaskCoordinator coordinator;
     private final RecordSink daemon;
     private final KeepAliveProbe keepAlive;
+    private final HostUser host;
     private final Loop probes = new Loop("crown-agent-probe");
     private final Loop installs = new Loop("crown-agent-install");
     private volatile boolean ready;
     private int bootMillis;
 
-    public DaemonSession(TaskCoordinator coordinator, RecordSink daemon, KeepAliveProbe keepAlive) {
+    public DaemonSession(TaskCoordinator coordinator, RecordSink daemon, KeepAliveProbe keepAlive, HostUser host) {
         this.coordinator = coordinator;
         this.daemon = daemon;
         this.keepAlive = keepAlive;
+        this.host = host;
     }
 
     /** Android booted and tasks are organized; tells the daemon now and on every reconnect. */
@@ -110,7 +113,7 @@ public final class DaemonSession implements PeerLink.Peer, DaemonCommand.Handler
             return;
         }
         installs.execute(() -> {
-            InstallOutcome outcome = PackageInstall.install(InboxPolicy.INBOX + fileName);
+            InstallOutcome outcome = PackageInstall.install(fileName, host);
             if (!outcome.ok) {
                 AgentLog.warn("APK install failed: " + outcome.message);
             }

@@ -18,7 +18,8 @@ use wayland_client::{ConnectError, Connection, DispatchError, EventQueue};
 pub use security_context::SecurityContext;
 
 use crate::color::Tone;
-use crate::{LogicalSize, PhysicalSize, Scale, icon, launch_size};
+use crate::geometry::PreferredScale;
+use crate::{LogicalSize, PhysicalSize, icon, launch_size};
 use clipboard::Selection;
 use globals::Globals;
 use window::{Content, SplashWindow, WindowId};
@@ -27,6 +28,9 @@ use window::{Content, SplashWindow, WindowId};
 const SPLASH_LIFETIME: Duration = Duration::from_secs(120);
 /// A failed launch shows its reason this long.
 const FAILURE_LIFETIME: Duration = Duration::from_secs(3);
+/// After an app's task opens, the compositor gets this long to hand the
+/// splash over to the app's window before the splash closes by itself.
+const HANDOVER_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SplashError {
@@ -71,7 +75,7 @@ pub struct ClientState {
     primary_output: Option<WlOutput>,
     output_size: Option<LogicalSize>,
     /// The last preferred scale any surface or output reported.
-    scale: Scale,
+    scale: PreferredScale,
     closed: Vec<String>,
     selection: Option<Selection>,
 }
@@ -91,7 +95,7 @@ impl Splashes {
             next_window: 0,
             primary_output,
             output_size: None,
-            scale: Scale::ONE,
+            scale: PreferredScale::default(),
             closed: Vec::new(),
             selection: None,
         };
@@ -114,7 +118,7 @@ impl Splashes {
             title: request.title.to_owned(),
             icon: request.icon.and_then(icon::load),
             size: launch_size(self.state.output_size),
-            scale: self.state.scale,
+            scale: self.state.scale.get(),
         };
         let window = SplashWindow::open(
             &self.state.globals,
@@ -125,8 +129,7 @@ impl Splashes {
             now + SPLASH_LIFETIME,
         );
         self.state.windows.push(window);
-        self.connection.flush()?;
-        Ok(())
+        self.send_requests()
     }
 
     /// Shows why `package` did not open and closes its splash shortly after.
@@ -145,6 +148,21 @@ impl Splashes {
 
     pub fn close(&mut self, package: &str) {
         self.state.close_where(|window| window.package == package);
+    }
+
+    /// The window of `package` is on its way. The compositor normally hands
+    /// the splash over to it; when it cannot, the splash closes soon anyway
+    /// instead of after [`SPLASH_LIFETIME`].
+    pub fn window_expected(&mut self, package: &str, now: Instant) {
+        let closes_at = now + HANDOVER_GRACE;
+        for window in self
+            .state
+            .windows
+            .iter_mut()
+            .filter(|window| window.package == package)
+        {
+            window.closes_at = window.closes_at.min(closes_at);
+        }
     }
 
     pub fn is_open(&self, package: &str) -> bool {
@@ -167,7 +185,7 @@ impl Splashes {
 
     /// The size of a launched app's window in Android pixels.
     pub fn launch_pixels(&self) -> PhysicalSize {
-        launch_size(self.state.output_size).to_physical(self.state.scale)
+        launch_size(self.state.output_size).to_physical(self.state.scale.get())
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
@@ -185,6 +203,12 @@ impl Splashes {
     /// Dispatches queued events and flushes requests; call before polling.
     pub fn flush(&mut self) -> Result<(), SplashError> {
         self.queue.dispatch_pending(&mut self.state)?;
+        self.send_requests()
+    }
+
+    /// Writes the queued requests. A full socket is not an error: the rest
+    /// goes out with the flush before the next poll.
+    fn send_requests(&self) -> Result<(), SplashError> {
         match self.connection.flush() {
             Err(WaylandError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
             other => Ok(other?),

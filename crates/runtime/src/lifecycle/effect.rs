@@ -19,6 +19,16 @@ pub enum Effect {
         package: String,
         reason: String,
     },
+    /// The window of `package` already shows, so no placeholder handover
+    /// follows: close its splash now.
+    CloseSplash {
+        package: String,
+    },
+    /// The task of `package` opened. Close its splash soon if the
+    /// compositor does not hand it over to the new window.
+    ExpectWindow {
+        package: String,
+    },
     /// Create the Wayland security context and data home, then start the
     /// container, the render service on the Venus tier and the session unit.
     StartSession {
@@ -36,7 +46,11 @@ pub enum Effect {
     DropAgent,
     /// Turn an errand into agent records or Waydroid calls.
     Perform(Errand),
-    /// `waydroid prop set persist.crownos.safe_mode`, effective next boot.
+    /// Safe mode without the agent: open the app or link with
+    /// `waydroid app launch` or `waydroid app intent`. Never an install.
+    PerformThroughWaydroid(Errand),
+    /// `waydroid prop set persist.crownos.safe_mode`, effective next boot,
+    /// then read it back and call [`super::Lifecycle::safe_mode_set`].
     SetSafeMode(bool),
     /// Freeze the container, then let the machine sleep.
     Freeze,

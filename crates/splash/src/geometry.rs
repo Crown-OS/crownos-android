@@ -44,6 +44,41 @@ impl Scale {
     }
 }
 
+/// The scale the daemon's windows prefer. Fractional-scale feedback is
+/// exact, so once it arrived, the integer `wl_output.scale`, which rounds
+/// 1.5 up to 2, no longer counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreferredScale {
+    scale: Scale,
+    fractional_seen: bool,
+}
+
+impl Default for PreferredScale {
+    fn default() -> Self {
+        Self {
+            scale: Scale::ONE,
+            fractional_seen: false,
+        }
+    }
+}
+
+impl PreferredScale {
+    pub fn set_fractional(&mut self, scale: Scale) {
+        self.scale = scale;
+        self.fractional_seen = true;
+    }
+
+    pub fn set_output(&mut self, scale: Scale) {
+        if !self.fractional_seen {
+            self.scale = scale;
+        }
+    }
+
+    pub fn get(self) -> Scale {
+        self.scale
+    }
+}
+
 impl LogicalSize {
     pub fn to_physical(self, scale: Scale) -> PhysicalSize {
         PhysicalSize {
@@ -84,6 +119,16 @@ mod tests {
         assert_eq!(launch_size(Some(size(3840, 2160))), MAX_LAUNCH);
         assert_eq!(launch_size(Some(size(1920, 1080))), size(1152, 648));
         assert_eq!(launch_size(None), MAX_LAUNCH);
+    }
+
+    #[test]
+    fn the_integer_output_scale_does_not_override_a_fractional_one() {
+        let mut preferred = PreferredScale::default();
+        preferred.set_output(Scale::from_integer(2));
+        assert_eq!(preferred.get(), Scale::from_integer(2));
+        preferred.set_fractional(Scale::from_120ths(180));
+        preferred.set_output(Scale::from_integer(2));
+        assert_eq!(preferred.get(), Scale::from_120ths(180));
     }
 
     #[test]

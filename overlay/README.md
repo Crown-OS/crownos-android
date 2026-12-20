@@ -93,7 +93,7 @@ Setup verifies them with `minisign-verify` against `PUBLIC_KEY` in
 
 `keys.rs` holds a placeholder development key, `crownos-android-dev`, key id
 `013CAECD11A053F5`. It is an unencrypted minisign key pair, in the format
-`minisign -G -W` writes. Its files are outside the repository:
+`minisign -G -E -W` writes. Its files are outside the repository:
 
 - `~/.cache/crownos-android/keys/crownos-android-dev.key` (secret, mode 0600)
 - `~/.cache/crownos-android/keys/crownos-android-dev.pub`
@@ -102,7 +102,9 @@ It exists so test machines can run signed development bundles. It must never
 sign a release. To replace it:
 
 ```sh
-minisign -G -W -p ~/.cache/crownos-android/keys/crownos-android-dev.pub \
+# -E: an Ed25519 key. minisign 2.0 makes SLH-DSA keys by default, and setup's
+# verifier cannot read them.
+minisign -G -E -W -p ~/.cache/crownos-android/keys/crownos-android-dev.pub \
     -s ~/.cache/crownos-android/keys/crownos-android-dev.key
 printf 'crownos-android dev key' > /tmp/devkey-check
 minisign -S -s ~/.cache/crownos-android/keys/crownos-android-dev.key \
@@ -116,7 +118,9 @@ proves the committed key has a secret that someone holds.
 ### The release key
 
 - **Generate** it on an offline machine with a strong passphrase, so the
-  secret is scrypt-encrypted: `minisign -G -p crownos-android.pub -s crownos-android.key`.
+  secret is scrypt-encrypted: `minisign -G -E -p crownos-android.pub -s crownos-android.key`.
+  minisign 2.0 makes SLH-DSA keys by default, and setup's verifier reads
+  only Ed25519 keys, so `-E` is necessary.
 - **Store** the secret key only offline, on two encrypted media kept apart.
   It never goes into a repository, a CI secret store or a build machine that
   is online.

@@ -12,6 +12,10 @@ use agent_wire::{Decoded, MAX_RECORD_LEN, Record, WireError};
 const READ_CHUNK: usize = 16 * 1024;
 /// An agent that leaves this much unread is not reading at all.
 const MAX_OUTBOX: usize = 1024 * 1024;
+/// crown-agent runs as root, and the container maps no uids, so the
+/// listener is uid 0 on the host too. Android's system and radio uids
+/// match host uids and must not pose as the agent.
+const AGENT_UID: u32 = 0;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -32,8 +36,17 @@ pub struct AgentLink {
 }
 
 impl AgentLink {
+    /// Connects to the agent socket and refuses a listener that is not root.
     pub fn connect(path: &Path) -> io::Result<Self> {
-        Self::from_stream(UnixStream::connect(path)?)
+        let stream = UnixStream::connect(path)?;
+        let listener_uid = rustix::net::sockopt::socket_peercred(&stream)?.uid.as_raw();
+        if listener_uid != AGENT_UID {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                format!("the agent socket is served by uid {listener_uid}, not root"),
+            ));
+        }
+        Self::from_stream(stream)
     }
 
     pub fn from_stream(stream: UnixStream) -> io::Result<Self> {
@@ -74,11 +87,18 @@ impl AgentLink {
     }
 
     /// Reads what the socket holds and returns every whole record in it.
+    /// When the agent closed the connection, the records it sent before
+    /// come first, and the next call reports [`AgentError::Closed`].
     pub fn receive(&mut self) -> Result<Vec<Record>, AgentError> {
         let mut chunk = [0; READ_CHUNK];
         loop {
             match self.stream.read(&mut chunk) {
-                Ok(0) => return Err(AgentError::Closed),
+                Ok(0) => {
+                    return match self.decode() {
+                        Ok(records) if !records.is_empty() => Ok(records),
+                        _ => Err(AgentError::Closed),
+                    };
+                }
                 Ok(read) => self.inbox.extend_from_slice(&chunk[..read]),
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}

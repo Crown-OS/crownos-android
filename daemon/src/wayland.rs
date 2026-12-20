@@ -4,7 +4,7 @@
 
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use runtime::host::Buses;
@@ -14,6 +14,8 @@ use splash::{Splashes, Tone};
 const FIRST_RETRY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(10);
 const WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
+/// How long the compositor gets to answer the first roundtrips.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct Wayland {
     splashes: Option<Splashes>,
@@ -79,12 +81,7 @@ impl Wayland {
         };
         let connected = display_socket(reach)
             .ok_or_else(|| "WAYLAND_DISPLAY is not set yet".to_owned())
-            .and_then(|path| {
-                UnixStream::connect(&path).map_err(|error| format!("{}: {error}", path.display()))
-            })
-            .and_then(|socket| {
-                Splashes::connect(socket, reach.tone).map_err(|error| error.to_string())
-            });
+            .and_then(|path| connect_within(path, reach.tone));
         match connected {
             Ok(splashes) => {
                 log::info!("connected to the compositor");
@@ -105,6 +102,27 @@ impl Wayland {
         self.retry_at = now + self.backoff;
         self.backoff = (self.backoff * 2).min(MAX_RETRY);
     }
+}
+
+/// Connects on a thread of its own. Binding the globals takes roundtrips
+/// that wait for the compositor without a timeout, and a compositor that
+/// does not answer must not stall the event loop.
+fn connect_within(path: PathBuf, tone: Tone) -> Result<Splashes, String> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("wayland-connect".into())
+        .spawn(move || {
+            let connected = UnixStream::connect(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))
+                .and_then(|socket| {
+                    Splashes::connect(socket, tone).map_err(|error| error.to_string())
+                });
+            let _ = sender.send(connected);
+        })
+        .map_err(|error| error.to_string())?;
+    receiver
+        .recv_timeout(CONNECT_TIMEOUT)
+        .map_err(|_| "the compositor did not answer in time".to_owned())?
 }
 
 /// `WAYLAND_DISPLAY` from this process, else from the user manager, which

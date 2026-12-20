@@ -21,7 +21,11 @@ pub enum UserData {
     Wipe,
 }
 
+/// Stops a running setup first, since it would save `enabled: true` again
+/// when it finishes.
 pub fn remove(paths: &Paths, host: &dyn Host, user_data: UserData) -> anyhow::Result<()> {
+    host.systemctl(&["stop", SETUP_UNIT])
+        .context("could not stop the Android setup")?;
     host.systemctl(&["stop", CONTAINER_UNIT])
         .context("could not stop Waydroid")?;
     if let Err(error) = host.systemctl(&["disable", SETUP_UNIT]) {

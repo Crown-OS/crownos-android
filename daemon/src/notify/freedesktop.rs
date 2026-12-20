@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::Value;
 
+use super::CloseReason;
 use super::content::Content;
 use crate::notice::{Notice, Notifier};
 
@@ -121,7 +122,10 @@ impl Freedesktop {
                             .body()
                             .deserialize::<(u32, u32)>()
                             .ok()
-                            .map(|(id, _)| Notice::NotificationClosed { id }),
+                            .map(|(id, reason)| Notice::NotificationClosed {
+                                id,
+                                reason: CloseReason::from_wire(reason),
+                            }),
                         _ => None,
                     };
                     if let Some(notice) = notice {

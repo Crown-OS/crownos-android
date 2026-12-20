@@ -46,8 +46,8 @@ pub fn probe(paths: &Paths, min_free_bytes: u64) -> Result<Probe, SetupFailure> 
             format!("{free} bytes are free on /var/lib, {min_free_bytes} are needed"),
         ));
     }
-    let graphics =
-        gpu::detect(&paths.sys(), &proc_root).fail_with(FailureCode::Internal, Retryable::Yes)?;
+    let graphics = gpu::detect(&paths.sys(), &proc_root, &paths.venus_overlay())
+        .fail_with(FailureCode::Internal, Retryable::Yes)?;
     Ok(Probe {
         graphics,
         firewall_conflicts: firewall::conflicts(paths.root()),

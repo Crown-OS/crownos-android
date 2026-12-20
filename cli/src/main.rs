@@ -67,11 +67,13 @@ fn run(command: Command) -> Result<()> {
             Ok(())
         }
         Command::Install { apk } => {
-            let paths = Paths::from_env()?;
-            let file_name = inbox::copy_in(&apk, &paths.inbox())?;
-            let mut client = connect()?;
-            let pending = client.install_package(file_name)?;
-            outcome::check(client.wait(pending, Some(CALL_TIMEOUT))?)
+            let inbox = Paths::from_env()?.inbox();
+            let file_name = inbox::copy_in(&apk, &inbox)?;
+            let requested = request_install(file_name.clone());
+            if requested.is_err() {
+                inbox::discard(&inbox, &file_name);
+            }
+            requested
         }
         Command::Open { uri } => {
             let mut client = connect()?;
@@ -84,6 +86,12 @@ fn run(command: Command) -> Result<()> {
             outcome::check(client.wait(pending, Some(CALL_TIMEOUT))?)
         }
     }
+}
+
+fn request_install(file_name: String) -> Result<()> {
+    let mut client = connect()?;
+    let pending = client.install_package(file_name)?;
+    outcome::check(client.wait(pending, Some(CALL_TIMEOUT))?)
 }
 
 fn connect() -> Result<android::Client> {

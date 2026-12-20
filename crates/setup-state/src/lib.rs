@@ -3,7 +3,8 @@
 //! file and turns it into the setup notification.
 //!
 //! New fields only ever go last, so an older reader still decodes a newer record
-//! over `crownos-ipc` (postcard ignores trailing bytes).
+//! over `crownos-ipc` (postcard ignores trailing bytes). In the file, a new
+//! field has a serde default, so an older file still loads.
 
 mod status;
 mod util;
@@ -53,9 +54,14 @@ pub fn load(path: &Path) -> Result<Option<SetupStatus>, StateError> {
         })
 }
 
-/// Replaces the record in one step, so a reader never sees half of it.
+/// Replaces the record in one step, so a reader never sees half of it, and
+/// stamps it with the time of the write.
 pub fn store(path: &Path, status: &SetupStatus) -> Result<(), StateError> {
-    let bytes = serde_json::to_vec_pretty(status).map_err(|source| StateError::Parse {
+    let stamped = SetupStatus {
+        updated_unix_ms: util::clock::unix_ms_now(),
+        ..status.clone()
+    };
+    let bytes = serde_json::to_vec_pretty(&stamped).map_err(|source| StateError::Parse {
         path: path.display().to_string(),
         source,
     })?;
@@ -89,7 +95,19 @@ mod tests {
         let path = dir.join("setup.json");
         let status = SetupStatus::new(Stage::Downloading, Some(42), "Downloading Android");
         store(&path, &status)?;
-        assert_eq!(load(&path)?, Some(status));
+        let loaded = load(&path)?;
+        assert!(
+            loaded
+                .as_ref()
+                .is_some_and(|loaded| loaded.updated_unix_ms.is_some())
+        );
+        assert_eq!(
+            loaded.map(|loaded| SetupStatus {
+                updated_unix_ms: None,
+                ..loaded
+            }),
+            Some(status)
+        );
         std::fs::remove_dir_all(&dir).map_err(|source| read_error(&dir, source))?;
         Ok(())
     }
