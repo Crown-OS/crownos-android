@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Builds the code-free APKs of the bundle into ~/.cache/crownos-android/agent/out/:
-#   CrownFrameworkOverlay.apk  static RRO for android: no wallpaper service
 #   CrownSystemUIOverlay.apk   static RRO for com.android.systemui: no freeform decor (safe-mode fallback)
 #   CrownHome.apk              the blank HOME, org.crownos.android.home
 #
@@ -53,6 +52,5 @@ build_apk() {
 
 rm -rf "$work"
 mkdir -p "$work" "$out"
-build_apk framework-nowallpaper CrownFrameworkOverlay.apk
 build_apk systemui-nodecor CrownSystemUIOverlay.apk
 build_apk blank-home CrownHome.apk

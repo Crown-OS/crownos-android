@@ -59,7 +59,7 @@ Apply once the system is ready:
 `persist.crownos.safe_mode=1` disables organizer mode and every boot-time change except `active_apps`.
 
 ### 6. Overlays
-- **Framework overlay:** keep the no-wallpaper framework overlay.
+- Keep the wallpaper service enabled. Android 13 SystemUI calls it even with a blank HOME.
 - **SystemUI overlay:** keep the SystemUI no-decor overlay as the fallback when organizer mode is off.
 - **Blank HOME:** keep the code-free blank HOME APK.
 

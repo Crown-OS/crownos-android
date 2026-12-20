@@ -2,7 +2,7 @@
 
 The bundle is everything CrownOS adds inside Android to make Android windows
 native: the hwcomposer fork, the `crown-agent` and its init service, the
-resource overlays and the blank HOME. It is installed into
+SystemUI resource overlay and the blank HOME. It is installed into
 `/var/lib/waydroid/overlay` by `crownos-android-setup run`, never into an image.
 
 ## Layout
@@ -15,7 +15,7 @@ resource overlays and the blank HOME. It is installed into
   vendor/lib64/hw/hwcomposer.waydroid.so
   system/framework/crown-agent.jar
   system/etc/init/crown-agent.rc
-  system/product/overlay/*.apk
+  system/product/overlay/CrownSystemUIOverlay.apk
   system/product/app/CrownHome/CrownHome.apk
 ```
 
@@ -30,7 +30,7 @@ file's sha256 while copying it.
    - `crownos-waydroid-hwc`: `ndk/build.sh`, which leaves
      `~/.cache/crownos-android/hwc/out/x86_64/vendor/lib64/hw/hwcomposer.waydroid.so`;
    - `android/agent/build.sh` and `android/overlays/build.sh`, which leave
-     `crown-agent.jar`, `crown-agent.rc`, `CrownHome.apk` and the overlay APKs in
+     `crown-agent.jar`, `crown-agent.rc`, `CrownHome.apk` and `CrownSystemUIOverlay.apk` in
      `~/.cache/crownos-android/agent/out/`.
 2. Assemble, write the manifest and sign:
 

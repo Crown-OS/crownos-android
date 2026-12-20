@@ -30,7 +30,7 @@ fn artifacts(root: &Path) -> std::io::Result<()> {
         ("crown-agent.rc", "rc"),
         ("CrownHome.apk", "home"),
         ("CrownSystemUIOverlay.apk", "systemui"),
-        ("CrownFrameworkOverlay.apk", "framework"),
+        ("CrownFrameworkOverlay.apk", "obsolete wallpaper override"),
     ] {
         fs::write(agent.join(name), bytes)?;
     }
@@ -100,7 +100,6 @@ fn the_script_places_every_artifact_and_writes_the_manifest() -> anyhow::Result<
             "system/etc/init/crown-agent.rc",
             "system/framework/crown-agent.jar",
             "system/product/app/CrownHome/CrownHome.apk",
-            "system/product/overlay/CrownFrameworkOverlay.apk",
             "system/product/overlay/CrownSystemUIOverlay.apk",
             "vendor/lib64/hw/hwcomposer.waydroid.so",
         ]

@@ -10,8 +10,8 @@
 #   HWC_OUT    ~/.cache/crownos-android/hwc/out/x86_64
 #              vendor/lib64/hw/hwcomposer.waydroid.so (crownos-waydroid-hwc ndk/build.sh)
 #   AGENT_OUT  ~/.cache/crownos-android/agent/out
-#              crown-agent.jar, crown-agent.rc, CrownHome.apk and the overlay
-#              *.apk files (android/agent/build.sh, android/overlays/build.sh)
+#              crown-agent.jar, crown-agent.rc, CrownHome.apk and CrownSystemUIOverlay.apk
+#              (android/agent/build.sh, android/overlays/build.sh)
 # Output: DIR/<version>/ (DIR defaults to ~/.cache/crownos-android/bundle), and
 # once signed DIR/bundle-<version>.tar.zst holding that tree's contents, with
 # manifest.json and manifest.json.minisig at the archive root.
@@ -49,8 +49,10 @@ require "$hwc" "build it with crownos-waydroid-hwc's ndk/build.sh"
 require "$jar" "build it with android/agent/build.sh"
 require "$rc" "android/agent/build.sh puts android/init/crown-agent.rc next to the jar"
 require "$home" "build it with android/overlays/build.sh"
-mapfile -t overlays < <(find "$agent_out" -maxdepth 1 -type f -name '*.apk' ! -name CrownHome.apk | sort)
-((${#overlays[@]})) || die "no overlay APKs in $agent_out; build them with android/overlays/build.sh"
+# Older build directories can contain an overlay that disables the wallpaper
+# service. Android 13 SystemUI needs that service even with a blank home.
+system_ui=$agent_out/CrownSystemUIOverlay.apk
+require "$system_ui" "build it with android/overlays/build.sh"
 [[ -z $whiteouts || -f $whiteouts ]] || die "missing whiteout list $whiteouts"
 [[ -z $key || -f $key ]] || die "missing signing key $key"
 [[ -z $key ]] || command -v minisign >/dev/null || die "signing needs minisign (pacman -S minisign)"
@@ -61,9 +63,7 @@ rm -rf "$staging"
 install -D -m 0644 "$hwc" "$staging/vendor/lib64/hw/hwcomposer.waydroid.so"
 install -D -m 0644 "$jar" "$staging/system/framework/crown-agent.jar"
 install -D -m 0644 "$rc" "$staging/system/etc/init/crown-agent.rc"
-for apk in "${overlays[@]}"; do
-    install -D -m 0644 "$apk" "$staging/system/product/overlay/${apk##*/}"
-done
+install -D -m 0644 "$system_ui" "$staging/system/product/overlay/CrownSystemUIOverlay.apk"
 install -D -m 0644 "$home" "$staging/system/product/app/CrownHome/CrownHome.apk"
 [[ -z $whiteouts ]] || install -m 0644 "$whiteouts" "$staging/whiteouts.txt"
 
