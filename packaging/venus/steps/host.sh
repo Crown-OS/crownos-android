@@ -12,6 +12,12 @@ build_render_server() {
     local virgl=$1 build=$WORK/build/virglrenderer stage=$WORK/stage/virglrenderer file
     rm -rf "$build" "$stage"
     mkdir -p "$build"
+    # The host allocator uses the Vulkan headers. Keep the Android libc
+    # headers out of the host compiler's search path.
+    local include="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
+    mkdir -p "$build/headers"
+    ln -s "$include/vulkan" "$include/vk_video" "$build/headers/"
+    local -x C_INCLUDE_PATH="$build/headers${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
     meson setup "$build" "$virgl" \
         --prefix="$HOST_PREFIX" --bindir="$HOST_DIR" --libdir="$HOST_DIR" --libexecdir="$HOST_DIR" \
         -Dbuildtype=release -Dvenus=true -Drender-server-worker=process \
